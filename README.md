@@ -27,7 +27,13 @@ Lunely gives it a dedicated place on your desktop: a quiet, focused window for f
 
 > **Early development.** Lunely uses unofficial catalog interfaces and a WebKit playback surface. Account features, playback and lyrics depend on external services and may change or be unavailable. Google may restrict embedded sign-in; Premium membership and playback eligibility remain subject to YouTube Music. Internet required.
 
-## Get started
+## Download
+
+**[Download Lunely v0.4.0 for macOS](https://github.com/Lzchyi/Lunely/releases/tag/v0.4.0)** · Early preview · Apple silicon (arm64) · macOS 15+
+
+Unzip the download and open Lunely.app. The supplied build is not notarized.
+
+## Build from source
 
 You'll need macOS 15 or newer and Xcode with Swift 6. No API key or Apple developer account is required to build locally.
 
