@@ -1,0 +1,231 @@
+import SwiftUI
+
+extension EnvironmentValues {
+    @Entry var editingPlaylist: CatalogItem? = nil
+}
+
+struct SongActions: View {
+    @Environment(MusicSession.self) private var session
+    @Environment(\.editingPlaylist) private var playlist
+    let song: CatalogItem
+
+    var body: some View {
+        if session.account.status == .signedIn {
+            Button("Like, Library & Playlists…", systemImage: "heart") { session.editor = .song(song) }
+            if let playlist, song.playlistEntry != nil {
+                Button("Remove from Playlist…", role: .destructive) { session.editor = .remove(song, playlist) }
+            }
+            Divider()
+        }
+        Button("Play Next") { session.enqueue(song, next: true) }
+        Button("Add to Queue") { session.enqueue(song, next: false) }
+        SaveButton(item: song, iconOnly: false)
+    }
+}
+
+struct SongButton: View {
+    @Environment(MusicSession.self) private var session
+    let song: CatalogItem
+    var body: some View {
+        if session.account.status == .signedIn {
+            Button("Like, Library & Playlists", systemImage: "heart") { session.editor = .song(song) }
+                .buttonStyle(.plain).labelStyle(.iconOnly).help("Like, Library & Playlists")
+        } else { SaveButton(item: song) }
+    }
+}
+
+struct Cover: View {
+    let item: CatalogItem
+    var radius: CGFloat = 7
+
+    var body: some View {
+        let shape = item.kind == .artist ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: radius))
+        Rectangle().fill(.quaternary)
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                AsyncImage(url: item.image.flatMap { MusicSite.cover($0.absoluteString) }) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        ZStack {
+                            LinearGradient(colors: [.indigo.opacity(0.16), .purple.opacity(0.06)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                            Image(systemName: item.kind.icon).font(.title2).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .clipShape(shape)
+            .overlay { shape.stroke(.primary.opacity(0.06), lineWidth: 1) }
+            .accessibilityHidden(true)
+    }
+}
+
+struct ShelfView: View {
+    let shelf: Shelf
+    let showAll: Bool
+    @State private var expanded = false
+    @State private var width: CGFloat = 780
+
+    private var limit: Int {
+        if shelf.items.allSatisfy({ $0.kind == .song }) { return 6 }
+        if shelf.items.allSatisfy({ $0.kind == .category }) { return max(1, Int((width + 12) / 172)) * 2 }
+        return max(1, Int((width + 18) / 168))
+    }
+
+    var body: some View {
+        let clipped = !showAll && !expanded && shelf.items.count > limit
+        VStack(alignment: .leading, spacing: 13) {
+            if !shelf.title.isEmpty || (!showAll && shelf.items.count > limit) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(shelf.title.isEmpty ? (shelf.items.first?.kind.rawValue ?? "") : shelf.title)
+                        .font(.title2.bold())
+                    Spacer()
+                    if !showAll && shelf.items.count > limit {
+                        Button(expanded ? "Show Less" : "Show All") { expanded.toggle() }
+                            .buttonStyle(.link)
+                    }
+                }
+            }
+            ShelfItems(items: shelf.items, limit: clipped ? limit : nil)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+}
+
+struct ShelfItems: View {
+    @Environment(MusicSession.self) private var session
+    let items: [CatalogItem]
+    var limit: Int?
+
+    var body: some View {
+        let shown = Array(items.prefix(limit ?? items.count))
+        if items.allSatisfy({ $0.kind == .song }) {
+            let compact = limit != nil
+            LazyVGrid(columns: [GridItem(compact ? .adaptive(minimum: 315, maximum: 540) : .flexible(),
+                                         spacing: 28)], spacing: 0) {
+                ForEach(shown.indices, id: \.self) { index in
+                    VStack(spacing: 0) {
+                        SongRow(song: shown[index]) { session.play(items, from: shown[index]) }
+                        Divider().padding(.leading, 54)
+                    }
+                }
+            }
+        } else if items.allSatisfy({ $0.kind == .category }) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 12)], spacing: 10) {
+                ForEach(shown.indices, id: \.self) { index in
+                    let item = shown[index]
+                    NavigationLink(value: item) {
+                        HStack {
+                            Text(item.title).lineLimit(1).fontWeight(.medium)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .padding(13).background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
+                    }.buttonStyle(.plain)
+                }
+            }
+        } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 238), spacing: 18)],
+                      alignment: .leading, spacing: 20) {
+                ForEach(shown.indices, id: \.self) { index in
+                    let item = shown[index]
+                    if item.kind == .song {
+                        Button { session.play(items, from: item) } label: { Tile(item: item) }
+                            .buttonStyle(.plain)
+                            .contextMenu { SongActions(song: item) }
+                    } else {
+                        NavigationLink(value: item) { Tile(item: item) }.buttonStyle(.plain)
+                            .contextMenu { SaveButton(item: item, iconOnly: false) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct Tile: View {
+    let item: CatalogItem
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Cover(item: item)
+                .opacity(hovering ? 0.83 : 1)
+                .padding(.bottom, 4)
+            Text(item.title).font(.body.weight(.medium)).lineLimit(1)
+            Text(item.subtitle.isEmpty ? " " : item.subtitle).lineLimit(1).font(.callout).foregroundStyle(.secondary)
+        }.contentShape(Rectangle()).onHover { hovering = $0 }.help(item.title)
+    }
+}
+
+private struct SongRow: View {
+    @Environment(MusicSession.self) private var session
+    let song: CatalogItem
+    let play: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let active = session.queue.current?.key == song.key
+        HStack(spacing: 14) {
+            Button(action: play) {
+                HStack(spacing: 12) {
+                    Cover(item: song, radius: 5).frame(width: 42, height: 42)
+                        .overlay {
+                            if hovering || active {
+                                RoundedRectangle(cornerRadius: 5).fill(.black.opacity(0.42))
+                                Image(systemName: active && session.playback.playing ? "waveform" : "play.fill")
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(song.title).fontWeight(.medium).foregroundStyle(active ? Color.indigo : .primary)
+                        Text(song.subtitle).font(.callout).foregroundStyle(.secondary)
+                    }.lineLimit(1)
+                    Spacer()
+                    Text(song.duration).monospacedDigit().foregroundStyle(.secondary)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            SongButton(song: song)
+            Menu("More", systemImage: "ellipsis") {
+                SongActions(song: song)
+            }
+            .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        }
+        .padding(.vertical, 7)
+        .onHover { hovering = $0 }
+    }
+}
+
+struct SaveButton: View {
+    @Environment(MusicSession.self) private var session
+    let item: CatalogItem
+    var iconOnly = true
+
+    var body: some View {
+        let saved = session.library.contains(item)
+        let title = saved ? "Remove from On My Mac" : "Save to On My Mac"
+        if iconOnly {
+            Button(title, systemImage: saved ? "checkmark.circle.fill" : "plus.circle") {
+                session.library.toggle(item)
+            }
+            .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(saved ? Color.indigo : .secondary)
+            .font(.title3).help(title)
+        } else {
+            Button(title) { session.library.toggle(item) }
+        }
+    }
+}
+
+struct PlayActions: View {
+    @Environment(MusicSession.self) private var session
+    let songs: [CatalogItem]
+    var body: some View {
+        HStack {
+            Button("Play", systemImage: "play.fill") { session.play(songs) }
+                .buttonStyle(.borderedProminent)
+            Button("Shuffle", systemImage: "shuffle") { session.play(songs.shuffled()) }
+        }.controlSize(.large)
+    }
+}

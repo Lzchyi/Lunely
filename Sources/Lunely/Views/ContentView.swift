@@ -1,153 +1,185 @@
 import SwiftUI
-import WebKit
 
-private enum Page: String {
-    case listen = "Now Playing"
-    case pins = "Pinned"
-    case music = "YouTube Music"
+private enum Destination: Hashable {
+    case home, explore, search, listening, library(ItemKind), cloud(LibrarySection)
 }
 
 struct ContentView: View {
-    let session: MusicSession
-    @State private var page: Page = .listen
+    @Environment(MusicSession.self) private var session
+    @State private var selection: Destination? = .home
+    @State private var path: [CatalogItem] = []
+    @State private var text = ""
     @State private var query = ""
     @State private var confirmingClear = false
     @State private var resetting = false
+    @State private var columns: NavigationSplitViewVisibility = .all
     @FocusState private var searching: Bool
 
     var body: some View {
-        NavigationSplitView {
-            sidebar.navigationSplitViewColumnWidth(min: 180, ideal: 208, max: 270)
+        @Bindable var session = session
+        NavigationSplitView(columnVisibility: $columns) {
+            sidebar.navigationSplitViewColumnWidth(min: 186, ideal: 212, max: 280)
         } detail: {
-            VStack(spacing: 0) {
-                if let failure = session.failure {
-                    HStack {
-                        Text(failure).font(.callout)
-                        Spacer()
-                        Button("Retry") { open(MusicSite.home) }
-                        Button("Dismiss") { session.failure = nil }
-                    }.padding(12).background(.thinMaterial)
-                }
-                ZStack {
-                    // Keep a single WebKit view mounted as the listener switches panes.
-                    MusicPage(webView: session.webView)
-                        .id(ObjectIdentifier(session.webView))
-                        .opacity(page == .music ? 1 : 0)
-                        .allowsHitTesting(page == .music)
-                        .accessibilityHidden(page != .music)
-                    switch page {
-                    case .listen:
-                        ListeningView(session: session) { showPlayer() }
-                    case .pins:
-                        PinsView(session: session, open: open)
-                    case .music:
-                        if session.isLoading {
-                            VStack { ProgressView().progressViewStyle(.linear); Spacer() }
-                                .allowsHitTesting(false)
-                        }
+            NavigationStack(path: $path) {
+                Group {
+                    switch selection ?? .home {
+                    case .home:
+                        if session.account.status == .checking { ProgressView() }
+                        else { CatalogView(route: .home, title: "Home") }
+                    case .cloud(let section):
+                        if session.account.status == .signedIn {
+                            CatalogView(route: .library(section), title: section.rawValue).id(section)
+                        } else { ProgressView() }
+                    case .explore: CatalogView(route: .explore, title: "Explore")
+                    case .search: CatalogView(route: .search(query, nil), title: query).id(query)
+                    case .listening:
+                        ListeningView { select(.home) }
+                    case .library(let kind):
+                        LibraryView(kind: kind) { select(.explore) }.id(kind)
                     }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if page != .listen && !session.playback.title.isEmpty && session.onMusicSite {
-                    Divider()
-                    CompactPlayer(session: session) { page = .listen }
+                .navigationDestination(for: CatalogItem.self) { item in
+                    CatalogView(route: .collection(item), title: item.title)
                 }
             }
-            .navigationTitle(page.rawValue)
+            .id(session.account.status)
+            .navigationTitle("")
             .toolbar {
-                if page == .music {
-                    ToolbarItemGroup(placement: .navigation) {
-                        Button("Back", systemImage: "chevron.left") { session.webView.goBack() }
-                            .disabled(!session.canGoBack)
-                        Button("Forward", systemImage: "chevron.right") { session.webView.goForward() }
-                            .disabled(!session.canGoForward)
-                    }
-                    ToolbarItem {
-                        Button("Reload", systemImage: "arrow.clockwise") { session.webView.reload() }
-                            .keyboardShortcut("r")
-                    }
+                ToolbarItem {
+                    Button("Search", systemImage: "magnifyingglass") {
+                        columns = .all
+                        searching = true
+                    }.keyboardShortcut("f")
                 }
                 ToolbarItem {
-                    Button("Search", systemImage: "magnifyingglass") { searching = true }
-                        .keyboardShortcut("f")
+                    Button("Lyrics", systemImage: session.showLyrics ? "quote.bubble.fill" : "quote.bubble") {
+                        session.showLyrics.toggle()
+                    }.help("Lyrics").keyboardShortcut("y")
+                }
+                ToolbarItem {
+                    Button("Up Next", systemImage: session.showQueue ? "list.bullet.circle.fill" : "list.bullet") {
+                        session.showQueue.toggle()
+                    }.help("Up Next")
+                }
+            }
+            .inspector(isPresented: Binding(
+                get: { session.showQueue || session.showLyrics },
+                set: { if !$0 { session.showQueue = false; session.showLyrics = false } }
+            )) {
+                Group {
+                    if session.showLyrics { LyricsView() }
+                    else { QueueView() }
+                }.inspectorColumnWidth(min: 245, ideal: 310, max: 420)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) {
+                    if let message = session.failure {
+                        HStack {
+                            Text(message).font(.callout)
+                            Spacer()
+                            Button("Retry") { session.loadCurrent() }
+                            Button("Account") { session.accountStep = .login }
+                            Button("Dismiss", systemImage: "xmark") { session.failure = nil }.labelStyle(.iconOnly)
+                        }.padding(12).background(.bar)
+                    }
+                    if session.queue.current != nil && (selection != .listening || !path.isEmpty) {
+                        CompactPlayer { select(.listening) }
+                    }
                 }
             }
         }
+        .background {
+            // Keep the playback surface mounted but never display its page.
+            WebSurface(view: session.player)
+                .id(ObjectIdentifier(session.player))
+                .frame(width: 960, height: 640).opacity(0)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .onChange(of: session.nowPlayingRequest) { select(.listening) }
         .task { await session.monitor() }
+        .onChange(of: session.account.status) {
+            path = []
+            session.renamedPlaylists.removeAll()
+            if session.account.status != .signedIn, case .cloud = selection { select(.home) }
+        }
+        .onChange(of: selection) { path = [] }
+        .sheet(item: $session.accountStep, onDismiss: session.accountDismissed) { step in
+            AccountSheet(step: step) { session.accountFinished() }
+        }
+        .sheet(item: $session.editor) { target in
+            MusicEditor(target: target, generation: session.account.generation)
+        }
         .disabled(resetting)
         .confirmationDialog("Clear Lunely’s website data?", isPresented: $confirmingClear) {
             Button("Clear Website Data", role: .destructive) {
                 resetting = true
-                query = ""
-                page = .listen
-                Task {
-                    await session.clearSession()
-                    resetting = false
-                }
+                Task { await session.clearSession(); resetting = false }
             }
         } message: {
-            Text("This stops playback and removes the local web session. Your pinned tracks stay on this Mac.")
+            Text("This stops playback and removes your local web session. Your local bookmarks stay in On My Mac.")
         }
+    }
+
+    private func select(_ destination: Destination) {
+        path = []
+        selection = destination
+        searching = false
     }
 
     private var sidebar: some View {
         VStack(spacing: 0) {
-            TextField("Search music", text: $query)
-                .textFieldStyle(.roundedBorder)
-                .focused($searching)
+            TextField("Search music", text: $text)
+                .textFieldStyle(.roundedBorder).focused($searching)
                 .onSubmit {
-                    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !term.isEmpty { open(MusicSite.search(term)) }
+                    let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !term.isEmpty else { return }
+                    query = term
+                    select(.search)
+                }.padding(12)
+            List(selection: $selection) {
+                Section {
+                    Label("Home", systemImage: "house").tag(Destination.home)
+                    Label("Explore", systemImage: "safari").tag(Destination.explore)
+                    Label("Now Playing", systemImage: "waveform").tag(Destination.listening)
+                    if !query.isEmpty {
+                        Label(query, systemImage: "magnifyingglass").lineLimit(1).tag(Destination.search)
+                    }
                 }
-                .padding(12)
-            List {
-                Section("Lunely") {
-                    row(.listen, "waveform") { page = .listen }
-                    row(.pins, "pin") { page = .pins }
+                if session.account.status == .signedIn {
+                    Section("YouTube Music") {
+                        ForEach(LibrarySection.allCases, id: \.self) { section in
+                            Label(section.rawValue, systemImage: section.symbol).tag(Destination.cloud(section))
+                        }
+                    }
                 }
-                Section("Browse") {
-                    row(.music, "play.circle") { showPlayer() }
-                    Button("Home", systemImage: "house") { open(MusicSite.home) }
-                    Button("Explore", systemImage: "safari") { open(MusicSite.explore) }
-                    Button("Library", systemImage: "square.stack") { open(MusicSite.library) }
+                Section("On My Mac") {
+                    ForEach([ItemKind.song, .album, .artist, .playlist], id: \.self) { kind in
+                        Label(kind.rawValue, systemImage: kind.icon).tag(Destination.library(kind))
+                    }
                 }
-            }
-            .listStyle(.sidebar)
-            .buttonStyle(.plain)
+            }.listStyle(.sidebar)
             Divider()
-            HStack {
-                Image(systemName: "moon.stars.fill").foregroundStyle(.indigo)
-                Text("Lunely").font(.headline)
-                Spacer()
-                Menu("Privacy", systemImage: "ellipsis.circle") {
+            // AppKit renders menu label images at their intrinsic size.
+            HStack(spacing: 8) {
+                AccountAvatar(account: session.account)
+                Menu {
+                    if session.account.status == .consentRequired {
+                        Button("Review YouTube Consent…") { session.accountStep = .consent }
+                    }
+                    Button(session.account.status == .signedIn ? "Switch Account…" : "Sign In…") {
+                        session.accountStep = .login
+                    }
+                    Button("Check Sign-In") { session.checkAccount() }
+                        .disabled(session.account.status == .checking)
+                    Divider()
+                    if !session.account.displayName.isEmpty { Text(session.account.displayName) }
                     Button("Clear Website Data…", role: .destructive) { confirmingClear = true }
-                }.menuStyle(.borderlessButton).labelStyle(.iconOnly).fixedSize()
-            }.padding()
+                } label: {
+                    Text(session.account.displayName.isEmpty ? session.account.status.rawValue : session.account.displayName)
+                        .lineLimit(1)
+                }.menuStyle(.borderlessButton)
+                    .help("YouTube Music Account")
+            }.padding(.horizontal, 14).padding(.vertical, 11)
         }
     }
-
-    private func row(_ destination: Page, _ icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(destination.rawValue, systemImage: icon)
-                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-        }
-        .listRowBackground(RoundedRectangle(cornerRadius: 7)
-            .fill(page == destination ? Color.indigo.opacity(0.16) : .clear))
-    }
-
-    private func showPlayer() {
-        if session.hasOpenedSite { page = .music } else { open(MusicSite.home) }
-    }
-
-    private func open(_ url: URL) {
-        searching = false
-        page = .music
-        session.open(url)
-    }
-}
-
-private struct MusicPage: NSViewRepresentable {
-    let webView: WKWebView
-    func makeNSView(context: Context) -> WKWebView { webView }
-    func updateNSView(_ view: WKWebView, context: Context) {}
 }

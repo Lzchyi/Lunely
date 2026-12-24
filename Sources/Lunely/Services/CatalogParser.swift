@@ -1,0 +1,166 @@
+import Foundation
+
+// Read known content containers only. Menus and playback overlays can reference
+// unrelated songs and must never turn into results or queue entries.
+private struct Node {
+    let raw: Any?
+    init(_ raw: Any?) { self.raw = raw }
+    subscript(_ key: String) -> Node { Node((raw as? [String: Any])?[key]) }
+    var exists: Bool { raw != nil && !(raw is NSNull) }
+    var list: [Node] { (raw as? [Any] ?? []).map(Node.init) }
+    var string: String { raw as? String ?? "" }
+    var text: String {
+        let runs = self["runs"].list
+        return (runs.isEmpty ? self["simpleText"].string : runs.map { $0["text"].string }.joined())
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var art: URL? {
+        for wrapper in ["thumbnail", "thumbnailRenderer"] {
+            let images = self[wrapper]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"].list
+            if let url = images.reversed().compactMap({ MusicSite.cover($0["url"].string) }).first { return url }
+        }
+        return nil
+    }
+}
+
+enum CatalogParser {
+    static func parse(_ data: Data, for request: CatalogRequest, isNextPage: Bool = false) throws -> CatalogPage {
+        let root = Node(try JSONSerialization.jsonObject(with: data))
+        guard !root["error"].exists else { throw CatalogError.unavailable }
+        let content = root["contents"]
+        let split = content["twoColumnBrowseResultsRenderer"]
+        let tabs = [content["singleColumnBrowseResultsRenderer"], content["tabbedSearchResultsRenderer"], split]
+            .flatMap { $0["tabs"].list }.map { $0["tabRenderer"]["content"] }
+        let containers = tabs + [split["secondaryContents"], content]
+        let sections = containers.map { $0["sectionListRenderer"] }.filter(\.exists)
+        let header = sections.flatMap { $0["contents"].list }
+            .map { $0["musicResponsiveHeaderRenderer"] }.first(where: \.exists)
+        let artist = header?["straplineTextOne"].text ?? ""
+        let image = header?.art
+        var page = CatalogPage()
+        var loose: [CatalogItem] = []
+        let isSearch = request.endpoint == "search"
+
+        func next(_ renderer: Node) {
+            if let key = renderer["continuations"].list.first?["nextContinuationData"]["continuation"].string,
+               !key.isEmpty { page.continuation = key }
+        }
+
+        func add(_ rows: [Node], title: String) {
+            let values = rows.compactMap { item($0, artist: artist, artwork: image) }
+            if !values.isEmpty { page.shelves.append(Shelf(title: title, items: values)) }
+        }
+
+        func visit(_ row: Node) {
+            if row["itemSectionRenderer"].exists {
+                for child in row["itemSectionRenderer"]["contents"].list { visit(child) }
+            } else if row["musicCarouselShelfRenderer"].exists {
+                let shelf = row["musicCarouselShelfRenderer"]
+                let title = shelf["header"]["musicCarouselShelfBasicHeaderRenderer"]["title"].text
+                add(shelf["contents"].list, title: title)
+            } else if row["gridRenderer"].exists {
+                let grid = row["gridRenderer"]
+                add(grid["items"].list, title: grid["header"]["gridHeaderRenderer"]["title"].text)
+                next(grid)
+            } else if row["musicShelfRenderer"].exists || row["musicPlaylistShelfRenderer"].exists {
+                let shelf = row["musicShelfRenderer"].exists ? row["musicShelfRenderer"] : row["musicPlaylistShelfRenderer"]
+                add(shelf["contents"].list, title: shelf["title"].text)
+                next(shelf)
+            } else if row["musicCardShelfRenderer"].exists {
+                if let card = item(row, artist: artist, artwork: image) { loose.append(card) }
+                for nested in row["musicCardShelfRenderer"]["contents"].list { visit(nested) }
+            } else if let entry = item(row, artist: artist, artwork: image) {
+                loose.append(entry)
+            }
+        }
+
+        for section in sections {
+            if isSearch {
+                let chips = section["header"]["chipCloudRenderer"]["chips"].list
+                for node in chips {
+                    let chip = node["chipCloudChipRenderer"]
+                    let label = chip["text"].text
+                    let params = chip["navigationEndpoint"]["searchEndpoint"]["params"].string
+                    if ["Songs", "Albums", "Artists", "Featured playlists", "Community playlists"].contains(label),
+                       !params.isEmpty {
+                        page.filters.append(SearchFilter(title: label, params: params))
+                    }
+                }
+            }
+            for row in section["contents"].list { visit(row) }
+            next(section)
+        }
+
+        let more = root["continuationContents"]
+        for name in ["sectionListContinuation", "musicShelfContinuation", "musicPlaylistShelfContinuation", "gridContinuation"] {
+            guard more[name].exists else { continue }
+            for row in more[name]["contents"].list + more[name]["items"].list { visit(row) }
+            next(more[name])
+        }
+        for action in root["onResponseReceivedActions"].list {
+            for row in action["appendContinuationItemsAction"]["continuationItems"].list { visit(row) }
+        }
+        if !loose.isEmpty {
+            var seen = Set<String>()
+            let items = loose.filter { seen.insert($0.id).inserted }
+            for kind in ItemKind.allCases {
+                let matches = items.filter { $0.kind == kind }
+                if !matches.isEmpty { page.shelves.append(Shelf(title: kind.rawValue, items: matches)) }
+            }
+        }
+        if isNextPage && page.shelves.isEmpty && (!tabs.isEmpty || more.exists) { return CatalogPage() }
+        guard !page.shelves.isEmpty || (isSearch && !sections.isEmpty) else { throw CatalogError.format }
+        return page
+    }
+
+    private static func item(_ row: Node, artist: String, artwork: URL?) -> CatalogItem? {
+        let keys = ["musicResponsiveListItemRenderer", "musicTwoRowItemRenderer",
+                    "musicCardShelfRenderer", "musicNavigationButtonRenderer"]
+        guard let renderer = keys.map({ row[$0] }).first(where: \.exists) else { return nil }
+        let columns = renderer["flexColumns"].list.map { $0["musicResponsiveListItemFlexColumnRenderer"]["text"] }
+        let titleNode = columns.first ?? renderer["title"]
+        let title = titleNode.exists ? titleNode.text : renderer["buttonText"].text
+        guard !title.isEmpty else { return nil }
+        let endpoints = [renderer["navigationEndpoint"], renderer["onTap"], renderer["clickCommand"],
+                         titleNode["runs"].list.first?["navigationEndpoint"] ?? Node(nil)]
+        let details = columns.dropFirst().first ?? renderer["subtitle"]
+        let parts = details.text.components(separatedBy: " • ")
+        let image = renderer.art ?? artwork
+        if let browse = endpoints.map({ $0["browseEndpoint"] }).first(where: \.exists) {
+            var key = browse["browseId"].string
+            if key.hasPrefix("MPLAUC") { key = String(key.dropFirst(4)) }
+            let type = browse["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]["pageType"].string
+            guard !key.isEmpty, key.count <= 256 else { return nil }
+            let kind: ItemKind
+            switch type {
+            case "MUSIC_PAGE_TYPE_ALBUM": kind = .album
+            case "MUSIC_PAGE_TYPE_ARTIST": kind = .artist
+            case "MUSIC_PAGE_TYPE_PLAYLIST": kind = .playlist
+            default:
+                if key.hasPrefix("UC") { kind = .artist }
+                else if key.hasPrefix("VL") { kind = .playlist }
+                else if key.hasPrefix("MPRE") { kind = .album }
+                else if key.hasPrefix("FEmusic_") { kind = .category }
+                else { return nil }
+            }
+            let params = browse["params"].string
+            return CatalogItem(key: key, kind: kind, title: title, subtitle: details.text,
+                               image: image, parameters: kind == .category && !params.isEmpty ? params : nil)
+        }
+
+        let ids = [renderer["playlistItemData"]["videoId"].string] + endpoints.map { $0["watchEndpoint"]["videoId"].string }
+        guard let key = ids.first(where: MusicSite.isTrackID) else { return nil }
+        let names = details["runs"].list.filter {
+            $0["navigationEndpoint"]["browseEndpoint"]["browseId"].string.hasPrefix("UC")
+        }.map { $0["text"].string }
+        let fallback = ["Song", "Video"].contains(parts.first ?? "") ? parts.dropFirst().first : parts.first
+        let byline = names.isEmpty ? (fallback ?? "") : names.joined(separator: ", ")
+        let fixed = renderer["fixedColumns"].list.first?["musicResponsiveListItemFixedColumnRenderer"]["text"].text
+        let time = (fixed ?? parts.last ?? "").trimmingCharacters(in: .whitespaces)
+        let duration = time.range(of: #"^\d{1,3}:\d{2}(:\d{2})?$"#, options: .regularExpression) == nil ? "" : time
+        return CatalogItem(key: key, kind: .song, title: title, subtitle: byline.isEmpty ? artist : byline,
+                           image: image, duration: duration,
+                           playlistEntry: renderer["playlistItemData"]["playlistSetVideoId"].raw as? String)
+    }
+}

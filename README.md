@@ -19,12 +19,13 @@ Lunely gives it a dedicated place on your desktop: a quiet, focused window for f
 
 ## The experience
 
-- **Your music:** Browse and search YouTube Music within the app.
-- **Now Playing:** See album artwork, play or pause, seek and adjust volume in a dedicated native view.
-- **Local pins:** Keep shortcuts to tracks you love, saved on your Mac.
-- **Simple by design:** No third-party packages, analytics, updater, downloader or ad blocker.
+- **Browse naturally:** Native Home, Explore, search, albums, artists and playlists.
+- **Stay in the music:** Compact playback controls, full Now Playing and an Up Next queue.
+- **Your library, your way:** Sign in to browse your YouTube Music collections and use supported library and playlist actions. Keep personal bookmarks separately under On My Mac.
+- **Follow the lyrics:** Optional LRCLIB lookup for available synced or plain lyrics.
+- **Simple by design:** No third-party packages, built-in analytics, downloader or ad blocker.
 
-> **Early development.** The current build uses YouTube Music's website for browsing and playback. Web interfaces may change; Google may restrict embedded sign-in. Account access, Premium playback and transport controls still need live verification. An internet connection is required.
+> **Early development.** Lunely uses unofficial catalog interfaces and a WebKit playback surface. Account features, playback and lyrics depend on external services and may change or be unavailable. Google may restrict embedded sign-in; Premium membership and playback eligibility remain subject to YouTube Music. Internet required.
 
 ## Get started
 
@@ -42,13 +43,24 @@ The script creates an ad-hoc-signed, sandboxed app using Hardened Runtime. It is
 
 ## Privacy, by design
 
-Lunely uses WebKit for Google sign-in and website storage. It does not collect passwords or export cookies. The app stores local pins (title, artist and video ID), and clearing website data removes the WebKit session without deleting your pins.
+Google sign-in and website storage stay in WebKit. Public catalog requests use an ephemeral session without credentials; account catalog data and the active profile are kept in memory. Supported account changes are performed when explicitly requested in the editor. Local bookmarks are separate from your YouTube Music library.
 
-The app requests outgoing network access through the macOS sandbox. YouTube's playback and advertising rules, account requirements and data collection still apply. Artwork and site content are served by Google/YouTube; top-level navigation rules do not filter subresource requests.
+When enabled, the lyrics panel sends track titles and artist names to LRCLIB. You can disable it anytime. Clearing website data stops playback and clears the local WebKit session without deleting bookmarks. Google/YouTube and LRCLIB receive the relevant network requests; their own terms, data collection and access rules apply.
 
-## What's next?
+## Roadmap
 
-Native browsing, lyrics and an optional equalizer are planned. Local fixture tests run without signing in or streaming audio. Contributions and feedback are welcome as the project evolves.
+Early development is ongoing. These are known issues and planned improvements, **not completed fixes**.
+
+| Priority | Work |
+| --- | --- |
+| Next | [Last track obscured by compact player](https://github.com/Lzchyi/Lunely/issues/1) |
+| Next | [Persistent Now Playing across pages](https://github.com/Lzchyi/Lunely/issues/2) |
+| Next | [Cache library and catalog navigation](https://github.com/Lzchyi/Lunely/issues/3) |
+| Planned | [Missing lyrics, matching and free fallback providers](https://github.com/Lzchyi/Lunely/issues/4) |
+| Planned | [Sharper Now Playing artwork](https://github.com/Lzchyi/Lunely/issues/5) |
+| Planned | [Optional grid and list layouts](https://github.com/Lzchyi/Lunely/issues/6) |
+
+Follow the [issue tracker](https://github.com/Lzchyi/Lunely/issues) for progress and feedback. Reports about specific tracks or views are especially helpful.
 
 ---
 

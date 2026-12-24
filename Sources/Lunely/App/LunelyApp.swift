@@ -6,22 +6,26 @@ struct LunelyApp: App {
 
     var body: some Scene {
         Window("Lunely", id: "player") {
-            ContentView(session: session)
-                .frame(minWidth: 880, minHeight: 580)
+            ContentView()
+                .environment(session)
+                .frame(minWidth: 900, minHeight: 630)
                 .tint(.indigo)
         }
-        .defaultSize(width: 1140, height: 750)
+        .defaultSize(width: 1180, height: 780)
         .commands {
             CommandMenu("Playback") {
                 Button(session.playback.playing ? "Pause" : "Play") { session.perform(.toggle) }
                     .keyboardShortcut(.space, modifiers: [.command, .shift])
-                    .disabled(!session.onMusicSite || session.playback.title.isEmpty)
+                    .disabled(session.queue.current == nil)
                 Button("Previous Track") { session.perform(.previous) }
                     .keyboardShortcut(.leftArrow, modifiers: .command)
-                    .disabled(!session.onMusicSite || session.playback.title.isEmpty)
+                    .disabled(session.queue.current == nil)
                 Button("Next Track") { session.perform(.next) }
                     .keyboardShortcut(.rightArrow, modifiers: .command)
-                    .disabled(!session.onMusicSite || session.playback.title.isEmpty)
+                    .disabled(!session.queue.hasNext)
+                Divider()
+                Button("Now Playing") { session.nowPlayingRequest += 1 }.keyboardShortcut("l")
+                Button("Up Next") { session.showQueue.toggle() }.keyboardShortcut("u")
             }
         }
     }

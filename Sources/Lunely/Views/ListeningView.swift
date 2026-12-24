@@ -1,150 +1,130 @@
 import SwiftUI
 
 struct ListeningView: View {
-    let session: MusicSession
+    @Environment(MusicSession.self) private var session
     let browse: () -> Void
 
     var body: some View {
-        ZStack {
-            RadialGradient(colors: [.indigo.opacity(0.18), .clear],
-                           center: UnitPoint(x: 0.5, y: 0.34), startRadius: 8, endRadius: 430)
-            if session.playback.title.isEmpty || !session.onMusicSite {
-                VStack(spacing: 14) {
-                    Image(nsImage: NSApplication.shared.applicationIconImage)
-                        .resizable().frame(width: 124, height: 124)
-                    Text("Lunely").font(.system(size: 38, weight: .semibold, design: .rounded))
-                    Text("Search the sidebar or choose a track in YouTube Music.")
-                        .foregroundStyle(.secondary)
-                    Button("Open YouTube Music", action: browse)
-                        .buttonStyle(.borderedProminent).controlSize(.large).padding(.top, 10)
-                    Text("Sign in on Google’s page to use your library and Premium benefits.")
-                        .font(.caption).foregroundStyle(.secondary).padding(.top, 8)
-                }
-            } else {
-                GeometryReader { geometry in
-                    let side = min(380, max(148, geometry.size.height - 305))
-                    VStack(spacing: 20) {
-                        Artwork(address: session.playback.image, side: side)
-                            .shadow(color: .black.opacity(0.18), radius: 20, y: 12)
-                            .padding(.bottom, 6)
-                        TrackLabel(track: session.playback, compact: false)
-                        Timeline(session: session)
+        if let song = session.queue.current {
+            ZStack {
+                RadialGradient(colors: [.indigo.opacity(0.16), .clear],
+                               center: UnitPoint(x: 0.5, y: 0.32), startRadius: 8, endRadius: 430)
+                GeometryReader { proxy in
+                    let side = min(380, max(120, min(proxy.size.height - 285, proxy.size.width - 90)))
+                    VStack(spacing: 17) {
+                        Cover(item: song, radius: 16)
+                            .frame(width: side, height: side)
+                            .shadow(color: .black.opacity(0.20), radius: 20, y: 10)
+                            .padding(.bottom, 12)
+                        TrackLabel(song: song, compact: false)
+                        Timeline()
                         HStack(spacing: 30) {
-                            PinControl(session: session)
-                            Transport(session: session, compact: false)
-                            Button("Show YouTube Music", systemImage: "rectangle.on.rectangle", action: browse)
-                                .help("Show YouTube Music")
+                            SongButton(song: song)
+                            Transport(compact: false)
+                            Button("Up Next", systemImage: "list.bullet") { session.showQueue.toggle() }
+                                .help("Up Next")
                         }
-                        Volume(session: session).frame(width: 180)
+                        Volume().frame(width: 180)
                     }
-                    .frame(width: 430)
+                    .frame(maxWidth: 430)
+                    .padding(.horizontal, 20)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+            }.buttonStyle(.plain).labelStyle(.iconOnly)
+        } else {
+            ContentUnavailableView {
+                Label("Nothing Playing", systemImage: "waveform")
+            } description: {
+                Text("Choose a song from Home or your library.")
+            } actions: {
+                Button("Browse Music", action: browse).buttonStyle(.borderedProminent)
             }
-        }.buttonStyle(.plain).labelStyle(.iconOnly)
+        }
     }
 }
 
 struct CompactPlayer: View {
-    let session: MusicSession
+    @Environment(MusicSession.self) private var session
     let expand: () -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
-            Button(action: expand) {
-                HStack(spacing: 12) {
-                    Artwork(address: session.playback.image, side: 48)
-                    TrackLabel(track: session.playback, compact: true)
+        if let song = session.queue.current {
+            VStack(spacing: 0) {
+                Divider()
+                HStack(spacing: 18) {
+                    Button(action: expand) {
+                        HStack(spacing: 11) {
+                            Cover(item: song, radius: 5).frame(width: 46, height: 46)
+                            TrackLabel(song: song, compact: true)
+                        }.contentShape(Rectangle())
+                    }.help("Now Playing")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(spacing: 3) {
+                        Transport(compact: true)
+                        Timeline()
+                    }.frame(minWidth: 155, maxWidth: 320).layoutPriority(1)
+                    HStack(spacing: 16) {
+                        SongButton(song: song)
+                        ViewThatFits {
+                            Volume().frame(width: 108)
+                            EmptyView()
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .trailing)
                 }
-            }.help("Now Playing")
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Transport(session: session, compact: true)
-            HStack(spacing: 20) {
-                PinControl(session: session)
-                Volume(session: session).frame(width: 112)
-            }.frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.horizontal, 20).padding(.vertical, 12)
+            }
+            .buttonStyle(.plain).labelStyle(.iconOnly).background(.bar)
         }
-        .padding(.horizontal, 20).padding(.vertical, 12)
-        .buttonStyle(.plain).labelStyle(.iconOnly).background(.bar)
     }
 }
 
 private struct TrackLabel: View {
-    let track: Playback
+    let song: CatalogItem
     let compact: Bool
     var body: some View {
         VStack(alignment: compact ? .leading : .center, spacing: 4) {
-            Text(track.title).font(compact ? .headline : .title2.bold())
-            Text(track.artist).font(compact ? .caption : .title3).foregroundStyle(.secondary)
-        }.lineLimit(1).help(track.title)
-    }
-}
-
-private struct Artwork: View {
-    let address: String
-    let side: CGFloat
-
-    var body: some View {
-        AsyncImage(url: MusicSite.cover(address)) { phase in
-            if let image = phase.image {
-                image.resizable().scaledToFill()
-            } else {
-                LinearGradient(colors: [.indigo, .purple.opacity(0.5)], startPoint: .top, endPoint: .bottomTrailing)
-                    .overlay {
-                        Image(systemName: "moon.stars.fill").font(.system(size: side * 0.32))
-                            .foregroundStyle(.white.opacity(0.85))
-                    }
-            }
-        }
-        .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: min(16, side * 0.16), style: .continuous))
-        .accessibilityHidden(true)
-    }
-}
-
-private struct PinControl: View {
-    let session: MusicSession
-    var body: some View {
-        if let track = session.playback.pin {
-            let pinned = session.pins.contains { $0.id == track.id }
-            Button(pinned ? "Unpin" : "Pin to this Mac", systemImage: pinned ? "pin.fill" : "pin") {
-                session.togglePin(track)
-            }
-            .foregroundStyle(pinned ? Color.indigo : .secondary)
-            .help(pinned ? "Unpin" : "Pin to this Mac")
-        }
+            Text(song.title).font(compact ? .headline : .title2.bold())
+            Text(song.subtitle).font(compact ? .caption : .title3).foregroundStyle(.secondary)
+        }.lineLimit(1).help(song.title)
     }
 }
 
 private struct Transport: View {
-    let session: MusicSession
+    @Environment(MusicSession.self) private var session
     let compact: Bool
     var body: some View {
         HStack(spacing: compact ? 18 : 28) {
             Button("Previous", systemImage: "backward.fill") { session.perform(.previous) }
-            Button(session.playback.playing ? "Pause" : "Play",
-                   systemImage: session.playback.playing ? "pause.fill" : "play.fill") {
-                session.perform(.toggle)
-            }.font(.system(size: compact ? 22 : 34)).frame(width: compact ? 30 : 44)
+            Group {
+                if session.isLoading {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Button(session.playback.playing ? "Pause" : "Play",
+                           systemImage: session.playback.playing ? "pause.fill" : "play.fill") {
+                        session.perform(.toggle)
+                    }.font(.system(size: compact ? 21 : 32))
+                }
+            }.frame(width: compact ? 30 : 44, height: compact ? 24 : 40)
             Button("Next", systemImage: "forward.fill") { session.perform(.next) }
+                .disabled(!session.queue.hasNext)
         }.font(.system(size: compact ? 15 : 21))
     }
 }
 
 private struct Volume: View {
-    let session: MusicSession
+    @Environment(MusicSession.self) private var session
     var body: some View {
         HStack {
-            Image(systemName: session.playback.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
+            Image(systemName: session.volume == 0 ? "speaker.slash.fill" : "speaker.wave.2.fill")
                 .foregroundStyle(.secondary)
-            Slider(value: Binding(get: { session.playback.volume }, set: { session.perform(.volume, $0) }))
+            Slider(value: Binding(get: { session.volume }, set: { session.perform(.volume, $0) }))
                 .controlSize(.small).accessibilityLabel("Volume")
         }
     }
 }
 
 private struct Timeline: View {
-    let session: MusicSession
+    @Environment(MusicSession.self) private var session
     @State private var position: Double?
     var body: some View {
         let track = session.playback
@@ -162,6 +142,6 @@ private struct Timeline: View {
             Text(Playback.clock(track.duration))
         }
         .monospacedDigit().font(.caption).foregroundStyle(.secondary)
-        .onChange(of: track.link) { position = nil }
+        .onChange(of: session.queue.current?.key) { position = nil }
     }
 }

@@ -6,7 +6,7 @@ import Testing
     let signIn = try #require(URL(string: "https://accounts.google.com/ServiceLogin"))
     #expect(MusicSite.allowsNavigation(signIn))
     #expect(!MusicSite.isPlayer(signIn))
-    #expect(MusicSite.isPlayer(MusicSite.library))
+    #expect(MusicSite.isPlayer(MusicSite.home))
     for address in ["http://music.youtube.com/", "https://music.youtube.com.example.org",
                     "https://music.youtube.com@evil.invalid", "https://evil.invalid@music.youtube.com",
                     "https://music.youtube.com:8443", "file:///tmp/test", "https://www.youtube.com/watch",
@@ -17,24 +17,22 @@ import Testing
     }
 }
 
-@Test func searchKeepsUnicodeAndPunctuationInsideOneQueryItem() throws {
+@Test func searchKeepsUnicodeAndPunctuationInsideRequestBody() throws {
     let input = "夏 & winter? #1 + ' / ="
-    let url = MusicSite.search(input)
-    let components = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false))
-    #expect(components.queryItems == [URLQueryItem(name: "q", value: input)])
-    #expect(components.fragment == nil)
-    #expect(!url.absoluteString.contains("+"))
+    let request = try CatalogClient.request(for: .search(input, nil))
+    let data = try #require(request.httpBody)
+    let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(json["query"] as? String == input)
+    #expect(request.httpShouldHandleCookies == false)
 }
 
 @Test func pinsStripUnrelatedParametersAndRejectUntrustedIDs() throws {
-    var playback = Playback(title: "Example", artist: "Test")
-    playback.link = "https://music.youtube.com/watch?list=private&v=a-b_cdEF123&t=21"
-    let pin = try #require(playback.pin)
+    let id = try #require(MusicSite.trackID(URL(string: "https://music.youtube.com/watch?list=private&v=a-b_cdEF123&t=21")))
+    let pin = Pin(id: id, title: "Example", artist: "Test")
     #expect(pin.url.absoluteString == "https://music.youtube.com/watch?v=a-b_cdEF123")
     for link in ["https://music.youtube.com/watch?v=1234567890%0A", "https://music.youtube.com/watch?v=short",
                  "https://example.org/watch?v=a-b_cdEF123", "https://music.youtube.com/watch?v=12345678901%0A"] {
-        playback.link = link
-        #expect(playback.pin == nil)
+        #expect(MusicSite.trackID(URL(string: link)) == nil)
     }
 }
 

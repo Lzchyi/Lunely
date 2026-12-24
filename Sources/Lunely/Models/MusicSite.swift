@@ -2,15 +2,24 @@ import Foundation
 
 enum MusicSite {
     static let home = URL(string: "https://music.youtube.com/")!
-    static let explore = home.appendingPathComponent("explore")
-    static let library = home.appendingPathComponent("library")
 
-    static func search(_ query: String) -> URL {
-        var url = URLComponents(url: home.appendingPathComponent("search"), resolvingAgainstBaseURL: false)!
-        url.queryItems = [URLQueryItem(name: "q", value: query)]
-        // Form-style query decoders treat a raw plus as a space.
-        url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        return url.url!
+    // Start a fresh, interactive account choice. Never reuse a stalled request's
+    // query string or replay a form submission.
+    static let accountChooser: URL = {
+        let callback = URL(string: "https://www.youtube.com/signin")!.appending(queryItems: [
+            .init(name: "action_handle_signin", value: "true"),
+            .init(name: "app", value: "desktop"),
+            .init(name: "next", value: home.absoluteString)
+        ])
+        return URL(string: "https://accounts.google.com/AccountChooser")!.appending(queryItems: [
+            .init(name: "service", value: "youtube"),
+            .init(name: "continue", value: callback.absoluteString)
+        ])
+    }()
+
+    static func isGoogleRedirect(_ url: URL?, title: String?) -> Bool {
+        guard let url, isSecure(url), url.host == "accounts.google.com" else { return false }
+        return url.path == "/ServiceLogin" && title == "Redirecting"
     }
 
     static func isPlayer(_ url: URL?) -> Bool {
@@ -26,6 +35,8 @@ enum MusicSite {
             return true
         case "www.youtube.com", "youtube.com":
             return ["/signin", "/signin_passive", "/logout", "/account_switcher"].contains(url.path)
+        case "accounts.youtube.com":
+            return ["/accounts/SetSID", "/accounts/CheckCookie"].contains(url.path)
         default:
             return false
         }
@@ -41,14 +52,18 @@ enum MusicSite {
         guard let url, isPlayer(url), url.path == "/watch",
               let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?
                 .queryItems?.first(where: { $0.name == "v" })?.value,
-              id.range(of: #"^[a-zA-Z0-9_-]{11}\z"#, options: .regularExpression) != nil
+              isTrackID(id)
         else { return nil }
         return id
     }
 
+    static func isTrackID(_ id: String) -> Bool {
+        id.range(of: #"^[a-zA-Z0-9_-]{11}\z"#, options: .regularExpression) != nil
+    }
+
     static func cover(_ address: String) -> URL? {
         guard let url = URL(string: address), isSecure(url), let host = url.host,
-              ["lh3.googleusercontent.com", "i.ytimg.com", "i1.ytimg.com", "i9.ytimg.com"].contains(host)
+              ["yt3.googleusercontent.com", "lh3.googleusercontent.com", "yt3.ggpht.com", "i.ytimg.com", "i1.ytimg.com", "i9.ytimg.com"].contains(host)
         else { return nil }
         return url
     }
@@ -65,19 +80,9 @@ struct Pin: Identifiable, Codable, Equatable {
 }
 
 struct Playback: Decodable, Equatable {
-    var title = ""
-    var artist = ""
-    var image = ""
-    var link = ""
     var elapsed = 0.0
     var duration = 0.0
-    var volume = 1.0
     var playing = false
-
-    var pin: Pin? {
-        guard !title.isEmpty, let id = MusicSite.trackID(URL(string: link)) else { return nil }
-        return Pin(id: id, title: title, artist: artist)
-    }
 
     static func clock(_ seconds: Double) -> String {
         guard seconds.isFinite && (0...86_400_000).contains(seconds) else { return "–:––" }
