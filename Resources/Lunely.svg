@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="night" x2=".4" y2="1">
+      <stop stop-color="#7563ce"/><stop offset=".6" stop-color="#372975"/><stop offset="1" stop-color="#191737"/>
+    </linearGradient>
+    <linearGradient id="moon" x2=".7" y2="1">
+      <stop stop-color="#fffaff"/><stop offset="1" stop-color="#dcd1ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="188" fill="url(#night)" stroke="#978aea" stroke-width="4"/>
+  <path d="M467 230C341 330 349 534 488 625C583 688 705 679 794 606C751 752 595 841 437 795C274 748 184 584 233 427C266 321 359 247 467 230Z" fill="url(#moon)"/>
+  <g fill="#f6e9ff">
+    <rect x="504" y="386" width="44" height="112" rx="22"/>
+    <rect x="590" y="300" width="44" height="284" rx="22"/>
+    <rect x="676" y="356" width="44" height="172" rx="22"/>
+  </g>
+</svg>
