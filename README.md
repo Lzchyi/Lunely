@@ -1,56 +1,55 @@
-<p align="center"><img src="Resources/Lunely.svg" width="120" alt="Lunely crescent and waveform"></p>
+<p align="center">
+  <img src="Resources/Lunely.svg" width="128" alt="Lunely crescent and waveform">
+</p>
 
 <h1 align="center">Lunely</h1>
+<p align="center"><strong>Give your music its own window.</strong></p>
+<p align="center">A lightweight, native macOS companion for YouTube Music.</p>
+<p align="center">
+  <a href="https://github.com/Lzchyi/Lunely"><img alt="macOS 15+" src="https://img.shields.io/badge/macOS-15%2B-282444?style=flat-square"></a>
+  <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-282444?style=flat-square">
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-282444?style=flat-square"></a>
+</p>
 
-<p align="center">A minimal macOS client for YouTube Music.</p>
+## Why Lunely?
 
-Lunely pairs a native SwiftUI player with the YouTube Music website in WebKit.
-Search from the sidebar, choose a track on YouTube Music, then switch to
-**Now Playing** for album artwork, transport controls, seeking and volume.
-Use the pin button when a track link is available to keep a shortcut on this Mac.
+YouTube Music has the music you want to listen to. On a Mac, though, it is easy for your player to disappear among a dozen browser tabs.
 
-**Early development build.** The player reads the website's current controls,
-which can change. Google may restrict sign-in in embedded browsers.
-Live account access, Premium playback and playback controls still need
-verification on a Mac. Browsing and search results currently use the website.
+Lunely gives it a dedicated place on your desktop: a quiet, focused window for finding music, seeing what's playing and getting on with your day. Built with SwiftUI and WebKit, it brings the familiar YouTube Music experience together with a Mac-native player, without trying to reinvent the music service.
 
-## Build on a Mac
+## The experience
 
-Requires macOS 15 or later and Xcode with Swift 6. No third-party packages,
-API keys or developer account are needed to build locally.
+- **Your music:** Browse and search YouTube Music within the app.
+- **Now Playing:** See album artwork, play or pause, seek and adjust volume in a dedicated native view.
+- **Local pins:** Keep shortcuts to tracks you love, saved on your Mac.
+- **Simple by design:** No third-party packages, analytics, updater, downloader or ad blocker.
+
+> **Early development.** The current build uses YouTube Music's website for browsing and playback. Web interfaces may change; Google may restrict embedded sign-in. Account access, Premium playback and transport controls still need live verification. An internet connection is required.
+
+## Get started
+
+You'll need macOS 15 or newer and Xcode with Swift 6. No API key or Apple developer account is required to build locally.
 
 ```sh
 git clone https://github.com/Lzchyi/Lunely.git
 cd Lunely
 swift test
 ./script/build_and_run.sh --build-only
+open dist/Lunely.app
 ```
 
-Open `dist/Lunely.app` in Finder. For development, running
-`./script/build_and_run.sh` without arguments stops a running instance,
-rebuilds and opens the app. The script applies local ad-hoc signing,
-Hardened Runtime and the sandbox entitlements. The build is not notarized.
-Launching the bare Swift executable skips bundle packaging and sandbox signing.
+The script creates an ad-hoc-signed, sandboxed app using Hardened Runtime. It is not notarized. For development, run `./script/build_and_run.sh` to rebuild and open the app.
 
-## What stays on your Mac
+## Privacy, by design
 
-- Lunely starts on a local screen. Opening YouTube Music or submitting a
-  search connects to the service. WebKit manages sign-in and website storage.
-  Lunely does not export cookies or collect passwords.
-- **Clear Website Data** in the sidebar menu clears the local WebKit session.
-  Pins remain until you unpin them. Pins contain a title, artist and video ID.
-- Playback controls use an isolated script on `music.youtube.com`. The native
-  player can load cover art from Google and YouTube image servers.
-- The app requests App Sandbox and outgoing network access only. The
-  top-level navigation list does not filter the site's subresource requests.
-  YouTube's own data collection, ads and account rules still apply.
-- Lunely includes no analytics, update service, download tool or ad blocker.
+Lunely uses WebKit for Google sign-in and website storage. It does not collect passwords or export cookies. The app stores local pins (title, artist and video ID), and clearing website data removes the WebKit session without deleting your pins.
 
-## Development
+The app requests outgoing network access through the macOS sandbox. YouTube's playback and advertising rules, account requirements and data collection still apply. Artwork and site content are served by Google/YouTube; top-level navigation rules do not filter subresource requests.
 
-The host tests use local fixtures and never sign in or stream audio. The
-next milestones are native browsing, lyrics and an optional equalizer.
-Recording permission is not part of the current build.
+## What's next?
 
-Lunely is an independent project and is unaffiliated with Google or YouTube.
-Released under the [MIT license](LICENSE).
+Native browsing, lyrics and an optional equalizer are planned. Local fixture tests run without signing in or streaming audio. Contributions and feedback are welcome as the project evolves.
+
+---
+
+Lunely is an independent, unofficial project, unaffiliated with Google or YouTube. Released under the [MIT license](LICENSE).
