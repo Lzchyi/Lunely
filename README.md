@@ -55,18 +55,15 @@ When enabled, the lyrics panel sends track titles and artist names to LRCLIB. Yo
 
 ## Roadmap
 
-Early development is ongoing. These are known issues and planned improvements, **not completed fixes**.
+The [issue tracker](https://github.com/Lzchyi/Lunely/issues) is the living development checklist. Milestones below are proposed, not release commitments. Items remain open until verified.
 
-| Priority | Work |
+| Focus | Open work |
 | --- | --- |
-| Next | [Last track obscured by compact player](https://github.com/Lzchyi/Lunely/issues/1) |
-| Next | [Persistent Now Playing across pages](https://github.com/Lzchyi/Lunely/issues/2) |
-| Next | [Cache library and catalog navigation](https://github.com/Lzchyi/Lunely/issues/3) |
-| Planned | [Missing lyrics, matching and free fallback providers](https://github.com/Lzchyi/Lunely/issues/4) |
-| Planned | [Sharper Now Playing artwork](https://github.com/Lzchyi/Lunely/issues/5) |
-| Planned | [Optional grid and list layouts](https://github.com/Lzchyi/Lunely/issues/6) |
+| **Next — reliability** | Player layout [#1](https://github.com/Lzchyi/Lunely/issues/1), [#2](https://github.com/Lzchyi/Lunely/issues/2) · navigation cache [#3](https://github.com/Lzchyi/Lunely/issues/3) · account state [#7](https://github.com/Lzchyi/Lunely/issues/7) · playback and load ordering [#8](https://github.com/Lzchyi/Lunely/issues/8), [#9](https://github.com/Lzchyi/Lunely/issues/9) · pagination and duplicate entries [#10](https://github.com/Lzchyi/Lunely/issues/10), [#11](https://github.com/Lzchyi/Lunely/issues/11) · release metadata [#12](https://github.com/Lzchyi/Lunely/issues/12) · regression tests [#13](https://github.com/Lzchyi/Lunely/issues/13) |
+| **Planned — listening & browsing** | Lyrics [#4](https://github.com/Lzchyi/Lunely/issues/4) · sharper artwork [#5](https://github.com/Lzchyi/Lunely/issues/5) · optional grid layouts [#6](https://github.com/Lzchyi/Lunely/issues/6) |
+| **Research** | On-device audio enhancement feasibility [#14](https://github.com/Lzchyi/Lunely/issues/14) |
 
-Follow the [issue tracker](https://github.com/Lzchyi/Lunely/issues) for progress and feedback. Reports about specific tracks or views are especially helpful.
+Reports about specific tracks or views are especially helpful. Please include the app version, macOS version, steps to reproduce and expected behavior, without account identifiers or credentials.
 
 ---
 
