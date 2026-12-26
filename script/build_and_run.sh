@@ -26,6 +26,7 @@ codesign --force --sign - --options runtime --entitlements Resources/Lunely.enti
 codesign --verify --strict --verbose "$app"
 ditto --norsrc "$app" dist/Lunely.app
 codesign --verify --verbose dist/Lunely.app
+./script/verify_version.sh
 case "$mode" in
     --build-only) echo "Built dist/Lunely.app"; exit 0 ;;
     --debug) exec lldb -- dist/Lunely.app/Contents/MacOS/Lunely ;;

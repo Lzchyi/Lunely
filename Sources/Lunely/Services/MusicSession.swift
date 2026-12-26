@@ -23,7 +23,12 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     var nowPlayingRequest = 0
     var renamedPlaylists: [String: String] = [:]
     var editor: EditorTarget?
-    var libraryRevision = 0
+    let pages = CatalogCache()
+    var libraryRevision = 0 {
+        didSet { pages.invalidateAccountPages() }
+    }
+    @ObservationIgnored private var commands = PlaybackOrder()
+    @ObservationIgnored private var navigation = NavigationOrder<WKNavigation>()
     var showQueue = false {
         didSet { if showQueue { showLyrics = false } }
     }
@@ -52,6 +57,7 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         player = Self.makeView(player: true)
         super.init()
         attachPlayer()
+        account.onInvalidate = { [weak self] previous in self?.discardSessionState(previous) }
         if UserDefaults.standard.bool(forKey: "checkPlaybackAccount") {
             account.verify()
         }
@@ -83,6 +89,8 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func loadCurrent(afterAccount: Bool = false) {
         guard let url = queue.current?.pin?.url else { return }
+        navigation.current = nil
+        commands.invalidate()
         revision += 1
         let ticket = revision
         waitingForAccount = false
@@ -99,22 +107,33 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
             self.resetPlayer()
             self.failure = "The player didn’t start. Retry or check your YouTube Music account."
         }
-        player.load(URLRequest(url: url))
+        navigation.current = player.load(URLRequest(url: url))
+        if navigation.current == nil { stopWithError() }
+    }
+
+    private func discardSessionState(_ previous: AccountStatus) {
+        pages.removeAll()
+        editor = nil
+        renamedPlaylists.removeAll()
+        // The single pending guest request may be retried after consent.
+        guard !waitingForAccount || previous == .signedIn || account.status == .unavailable else { return }
+        resetPlayer()
+        playback = Playback()
+        queue = PlayQueue()
+        failure = nil
+    }
+
+    func accountOpened() {
+        account.beginSwitch()
     }
 
     func checkAccount() {
-        // Drop the previous account's temporary queue after a switch.
-        if accountStep == .login && account.status == .signedIn && !waitingForAccount {
-            resetPlayer()
-            playback = Playback()
-            queue = PlayQueue()
-            failure = nil
-        }
         UserDefaults.standard.set(true, forKey: "checkPlaybackAccount")
         account.verify()
     }
 
     func accountFinished() {
+        account.completeSwitch()
         accountStep = nil
         if waitingForAccount, queue.current != nil {
             loadCurrent(afterAccount: true)
@@ -122,13 +141,17 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func accountDismissed() {
-        account.cancel()
+        guard account.needsRecheckOnDismiss() else { return }
         waitingForAccount = false
+        // The chooser may have changed WebKit's account before cancellation.
+        checkAccount()
     }
 
     // Release the previous document as well as pausing it. YouTube's page
     // can otherwise start another track after the native queue has ended.
     private func resetPlayer() {
+        navigation.current = nil
+        commands.invalidate()
         revision += 1
         timeout?.cancel()
         ready = false
@@ -146,17 +169,16 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func clearSession() async {
         let store = player.configuration.websiteDataStore
-        resetPlayer()
+        account.completeSwitch()
+        waitingForAccount = false
         UserDefaults.standard.removeObject(forKey: "checkPlaybackAccount")
         account.cleared()
-        failure = nil
         accountStep = nil
-        playback = Playback()
-        queue = PlayQueue()
         await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
     }
 
     func perform(_ command: PlayerCommand, _ value: Double = 0) {
+        guard value.isFinite else { return }
         switch command {
         case .previous:
             if ready && (playback.elapsed > 4 || queue.index == 0) { perform(.seek, 0) }
@@ -168,20 +190,33 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         case .toggle where !ready && !isLoading: loadCurrent(); return
         default: break
         }
-        Task { await update(command, value) }
+        guard ready else { return }
+        if command == .seek { playback.elapsed = max(0, min(playback.duration, value)) }
+        commands.enqueue(command, value: value)
+        startNextCommand()
+    }
+
+    private func startNextCommand() {
+        guard let request = commands.begin() else { return }
+        Task {
+            await update(request)
+            commands.finish(request)
+            startNextCommand()
+        }
     }
 
     func monitor() async {
         while !Task.isCancelled {
-            if ready { await update(.snapshot, 0) }
+            if ready { perform(.snapshot) }
             do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
         }
     }
 
-    private func update(_ command: PlayerCommand, _ value: Double) async {
-        guard ready, let track = queue.current, value.isFinite,
+    private func update(_ request: PlaybackOrder.Request) async {
+        guard ready, commands.isActive(request), let track = queue.current,
               MusicSite.isPlayer(player.url) else { return }
-        let ticket = revision
+        let command = request.command
+        let value = request.value
         do {
             let raw = try await player.callAsyncJavaScript(
                 PlayerBridge.function,
@@ -189,7 +224,7 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
                             "expectedID": track.key],
                 in: nil, contentWorld: .defaultClient
             )
-            guard revision == ticket, ready, let fields = raw as? [String: Any] else { return }
+            guard commands.accepts(request), ready, let fields = raw as? [String: Any] else { return }
             if (fields["finished"] as? Bool) == true {
                 if queue.hasNext { select(queue.index + 1) }
                 else { resetPlayer(); playback.elapsed = playback.duration }
@@ -204,17 +239,20 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
             if playback != next { playback = next }
         } catch {
-            if revision == ticket && command != .snapshot {
+            if commands.accepts(request) && command != .snapshot {
                 failure = "Playback couldn’t resume. Try loading this track again."
             }
         }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+        guard webView === player else { return .cancel }
         if action.targetFrame?.isMainFrame == false { return .allow }
         guard let url = action.request.url, action.targetFrame != nil else { return .cancel }
         if let id = MusicSite.trackID(url), id == queue.current?.key { return .allow }
         if MusicSite.allowsNavigation(url), !MusicSite.isPlayer(url) {
+            navigation.current = nil
+            commands.invalidate()
             let consent = url.host?.hasPrefix("consent.") == true
             isLoading = false
             ready = false
@@ -227,15 +265,18 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard MusicSite.trackID(webView.url) == queue.current?.key, queue.current != nil else { return }
+        guard webView === player, MusicSite.trackID(webView.url) == queue.current?.key,
+              queue.current != nil, self.navigation.complete(navigation) else { return }
         ready = true
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        guard webView === player, self.navigation.complete(navigation) else { return }
         navigationFailed(error)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard webView === player, self.navigation.complete(navigation) else { return }
         navigationFailed(error)
     }
 
@@ -245,6 +286,8 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func stopWithError() {
+        commands.invalidate()
+        navigation.current = nil
         timeout?.cancel()
         ready = false
         isLoading = false
@@ -252,7 +295,7 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         failure = "The player stopped. Check your connection and retry."
     }
 
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { stopWithError() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { if webView === player { stopWithError() } }
 
     func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
                  initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision { .deny }

@@ -47,11 +47,23 @@ open dist/Lunely.app
 
 The script creates an ad-hoc-signed, sandboxed app using Hardened Runtime. It is not notarized. For development, run `./script/build_and_run.sh` to rebuild and open the app.
 
+### Checking a release
+
+Set the next version and increment the build number in `Resources/Info.plist` before building. The build script checks both fields in the resulting bundle. Run `./script/verify_version.sh v0.4.1` with the intended tag before distribution. Create a new tag only after verification. Existing release tags stay unchanged.
+
+The macOS workflow runs offline fixture tests and builds the bundle on pushes and pull requests. Version tags also run the tag check. Manual checks remain separate. Verify the last row and transport at minimum window size, switch and cancel accounts, check playback during rapid skips and seeks, and confirm edits and lyrics only in an authorized test session.
+
 ## Privacy, by design
 
 Google sign-in and website storage stay in WebKit. Public catalog requests use an ephemeral session without credentials; account catalog data and the active profile are kept in memory. Supported account changes are performed when explicitly requested in the editor. Local bookmarks are separate from your YouTube Music library.
 
 When enabled, the lyrics panel sends track titles and artist names to LRCLIB. You can disable it anytime. Clearing website data stops playback and clears the local WebKit session without deleting bookmarks. Google/YouTube and LRCLIB receive the relevant network requests; their own terms, data collection and access rules apply.
+
+## In development
+
+The source build offers automatic, list and grid layouts. Returning to a collection can reuse its in-memory page for five minutes. Use ⌘R to refresh. Switching accounts or rechecking sign-in clears the temporary queue, search and cached pages. Bookmarks under On My Mac remain in place.
+
+The lyrics panel uses the track duration locally to compare LRCLIB results. It can retry with a shorter artist name or a cleaned-up title. A missing match may mean the provider lacks that version.
 
 ## Roadmap
 
@@ -61,7 +73,7 @@ The [issue tracker](https://github.com/Lzchyi/Lunely/issues) is the living devel
 | --- | --- |
 | **Next — reliability** | Player layout [#1](https://github.com/Lzchyi/Lunely/issues/1), [#2](https://github.com/Lzchyi/Lunely/issues/2) · navigation cache [#3](https://github.com/Lzchyi/Lunely/issues/3) · account state [#7](https://github.com/Lzchyi/Lunely/issues/7) · playback and load ordering [#8](https://github.com/Lzchyi/Lunely/issues/8), [#9](https://github.com/Lzchyi/Lunely/issues/9) · pagination and duplicate entries [#10](https://github.com/Lzchyi/Lunely/issues/10), [#11](https://github.com/Lzchyi/Lunely/issues/11) · release metadata [#12](https://github.com/Lzchyi/Lunely/issues/12) · regression tests [#13](https://github.com/Lzchyi/Lunely/issues/13) |
 | **Planned — listening & browsing** | Lyrics [#4](https://github.com/Lzchyi/Lunely/issues/4) · sharper artwork [#5](https://github.com/Lzchyi/Lunely/issues/5) · optional grid layouts [#6](https://github.com/Lzchyi/Lunely/issues/6) |
-| **Research** | On-device audio enhancement feasibility [#14](https://github.com/Lzchyi/Lunely/issues/14) |
+| **Research** | On-device audio enhancement feasibility ([research notes](docs/audio-enhancement.md)) [#14](https://github.com/Lzchyi/Lunely/issues/14) |
 
 Reports about specific tracks or views are especially helpful. Please include the app version, macOS version, steps to reproduce and expected behavior, without account identifiers or credentials.
 

@@ -10,9 +10,11 @@ struct ListeningView: View {
                 RadialGradient(colors: [.indigo.opacity(0.16), .clear],
                                center: UnitPoint(x: 0.5, y: 0.32), startRadius: 8, endRadius: 430)
                 GeometryReader { proxy in
-                    let side = min(380, max(120, min(proxy.size.height - 285, proxy.size.width - 90)))
+                    let pixels = song.expandedArtwork?.pixels ?? 0
+                    let limit = pixels > 0 ? min(380, max(160, CGFloat(pixels))) : 380
+                    let side = min(limit, max(120, min(proxy.size.height - 285, proxy.size.width - 90)))
                     VStack(spacing: 17) {
-                        Cover(item: song, radius: 16)
+                        Cover(item: song, radius: 16, expanded: true)
                             .frame(width: side, height: side)
                             .shadow(color: .black.opacity(0.20), radius: 20, y: 10)
                             .padding(.bottom, 12)
@@ -46,12 +48,13 @@ struct ListeningView: View {
 struct CompactPlayer: View {
     @Environment(MusicSession.self) private var session
     let expand: () -> Void
+    @State private var width: CGFloat = 0
 
     var body: some View {
         if let song = session.queue.current {
             VStack(spacing: 0) {
                 Divider()
-                HStack(spacing: 18) {
+                HStack(spacing: width < 550 ? 10 : 18) {
                     Button(action: expand) {
                         HStack(spacing: 11) {
                             Cover(item: song, radius: 5).frame(width: 46, height: 46)
@@ -62,18 +65,18 @@ struct CompactPlayer: View {
                     VStack(spacing: 3) {
                         Transport(compact: true)
                         Timeline()
-                    }.frame(minWidth: 155, maxWidth: 320).layoutPriority(1)
-                    HStack(spacing: 16) {
-                        SongButton(song: song)
-                        ViewThatFits {
+                    }.frame(width: min(320, max(155, width * 0.35)))
+                    if width >= 610 {
+                        HStack(spacing: 16) {
+                            SongButton(song: song)
                             Volume().frame(width: 108)
-                            EmptyView()
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .trailing)
+                        }.frame(maxWidth: .infinity, alignment: .trailing)
+                    } else { SongButton(song: song) }
                 }
                 .padding(.horizontal, 20).padding(.vertical, 12)
             }
             .buttonStyle(.plain).labelStyle(.iconOnly).background(.bar)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
     }
 }

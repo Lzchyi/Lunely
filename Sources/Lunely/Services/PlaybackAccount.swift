@@ -18,12 +18,37 @@ enum AccountStatus: String {
     }
 }
 
+// Treat a verification attempt as a fresh scope, even if two profiles
+// happen to have the same name or picture.
+struct AccountScope {
+    private(set) var generation = UUID()
+    private(set) var status: AccountStatus = .unchecked
+    private(set) var choosing = false
+
+    mutating func openChooser() { choosing = true }
+    mutating func completeChooser() { choosing = false }
+
+    mutating func needsRecheckOnDismiss() -> Bool {
+        defer { choosing = false }
+        return choosing
+    }
+
+    mutating func transition(to next: AccountStatus) -> Bool {
+        let invalidate = next != .signedIn || status != .checking
+        if invalidate { generation = UUID() }
+        status = next
+        return invalidate
+    }
+}
+
 @MainActor @Observable
 final class PlaybackAccount: NSObject, WKNavigationDelegate {
-    private(set) var status: AccountStatus = .unchecked
+    private var scope = AccountScope()
+    var status: AccountStatus { scope.status }
+    var generation: UUID { scope.generation }
     private(set) var photo: URL?
     private(set) var displayName = ""
-    private(set) var generation = UUID()
+    @ObservationIgnored var onInvalidate: ((AccountStatus) -> Void)?
     @ObservationIgnored private var probe: WKWebView?
     @ObservationIgnored private var check: Task<Void, Never>?
 
@@ -115,12 +140,23 @@ final class PlaybackAccount: NSObject, WKNavigationDelegate {
         guard generation == expected, probe === web, Self.isHome(web.url) else { throw EditError.profile }
         guard let text = raw as? String else { throw EditError.unconfirmed }
         let result = try JSONDecoder().decode(EditResult.self, from: Data(text.utf8))
-        if result.error == "profile" { throw EditError.profile }
+        if result.error == "profile" {
+            finish(.unavailable)
+            throw EditError.profile
+        }
         if result.error == "unsupported" { throw EditError.unsupported }
         if result.error == "duplicate" { throw EditError.duplicate }
         guard result.ok == true else { throw EditError.unconfirmed }
         return result
     }
+
+    func beginSwitch() {
+        scope.openChooser()
+        finish(.unchecked)
+    }
+
+    func completeSwitch() { scope.completeChooser() }
+    func needsRecheckOnDismiss() -> Bool { scope.needsRecheckOnDismiss() }
 
     func cancel() {
         if status == .checking { finish(.unchecked) }
@@ -131,15 +167,15 @@ final class PlaybackAccount: NSObject, WKNavigationDelegate {
     private func finish(_ result: AccountStatus) {
         check?.cancel()
         check = nil
-        if result != .signedIn {
-            generation = UUID()
+        let previous = status
+        if scope.transition(to: result) {
+            onInvalidate?(previous)
             probe?.navigationDelegate = nil
             probe?.stopLoading()
             probe = nil
             photo = nil
             displayName = ""
         }
-        status = result
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {

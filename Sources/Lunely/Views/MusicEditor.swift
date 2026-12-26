@@ -35,7 +35,7 @@ enum EditorTarget: Identifiable {
         case .song(let song): "song-" + song.key
         case .create: "new"
         case .rename(let list): "rename-" + list.key
-        case .remove(let song, let list): "remove-" + list.key + song.key
+        case .remove(let song, let list): "remove-" + list.key + song.id
         }
     }
 }

@@ -23,7 +23,6 @@ actor CatalogClient {
     }
 
     private let session: URLSession
-    private var recent: [(request: CatalogRequest, time: Date, page: CatalogPage)] = []
 
     init() {
         let config = URLSessionConfiguration.ephemeral
@@ -43,7 +42,7 @@ actor CatalogClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("https://music.youtube.com", forHTTPHeaderField: "Origin")
         request.setValue(MusicSite.home.absoluteString, forHTTPHeaderField: "Referer")
-        request.setValue("Lunely/0.2 (macOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue(MusicSite.userAgent, forHTTPHeaderField: "User-Agent")
         // WEB_REMIX is an unofficial, versioned interface. Keep its protocol here.
         let client = ["clientName": "WEB_REMIX", "clientVersion": "1.20261221.01.00",
                       "hl": "en", "gl": Locale.current.region?.identifier ?? "US"]
@@ -60,21 +59,12 @@ actor CatalogClient {
         return request
     }
 
-    func load(_ route: CatalogRequest, continuation: String? = nil, refresh: Bool = false) async throws -> CatalogPage {
-        if !refresh, continuation == nil, let hit = recent.last(where: {
-            $0.request == route && Date().timeIntervalSince($0.time) < 300
-        }) { return hit.page }
+    func load(_ route: CatalogRequest, continuation: String? = nil) async throws -> CatalogPage {
         let (data, response) = try await session.data(for: Self.request(for: route, continuation: continuation))
         try Task.checkCancellation()
         let status = (response as? HTTPURLResponse)?.statusCode
         if status == 429 { throw CatalogError.tooManyRequests }
         guard status == 200 else { throw CatalogError.unavailable }
-        let page = try CatalogParser.parse(data, for: route, isNextPage: continuation != nil)
-        if continuation == nil {
-            recent.removeAll { $0.request == route }
-            recent.append((route, Date(), page))
-            if recent.count > 20 { recent.removeFirst() }
-        }
-        return page
+        return try CatalogParser.parse(data, for: route, isNextPage: continuation != nil)
     }
 }

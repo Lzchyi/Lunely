@@ -34,30 +34,59 @@ struct SongButton: View {
     }
 }
 
+private enum BrowseLayout: String {
+    case automatic, list, grid
+}
+
+struct LayoutPicker: View {
+    @AppStorage("browseLayout") private var layout = BrowseLayout.automatic
+
+    var body: some View {
+        Picker("Browse Layout", selection: $layout) {
+            Label("Automatic", systemImage: "rectangle.grid.1x2").tag(BrowseLayout.automatic).help("Automatic")
+            Label("List", systemImage: "list.bullet").tag(BrowseLayout.list).help("List")
+            Label("Grid", systemImage: "square.grid.2x2").tag(BrowseLayout.grid).help("Grid")
+        }.pickerStyle(.segmented).labelStyle(.iconOnly).labelsHidden().fixedSize()
+    }
+}
+
 struct Cover: View {
     let item: CatalogItem
     var radius: CGFloat = 7
+    var expanded = false
 
     var body: some View {
         let shape = item.kind == .artist ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: radius))
+        let large = expanded ? item.expandedArtwork.flatMap { MusicSite.cover($0.url.absoluteString) } : nil
         Rectangle().fill(.quaternary)
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                AsyncImage(url: item.image.flatMap { MusicSite.cover($0.absoluteString) }) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        ZStack {
-                            LinearGradient(colors: [.indigo.opacity(0.16), .purple.opacity(0.06)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing)
-                            Image(systemName: item.kind.icon).font(.title2).foregroundStyle(.secondary)
-                        }
+                if let large, large != item.image {
+                    AsyncImage(url: large) { phase in
+                        if let image = phase.image { image.resizable().scaledToFill() }
+                        else if phase.error != nil { standard }
+                        else { placeholder }
                     }
-                }
+                } else { standard }
             }
             .clipShape(shape)
             .overlay { shape.stroke(.primary.opacity(0.06), lineWidth: 1) }
             .accessibilityHidden(true)
+    }
+
+    private var standard: some View {
+        AsyncImage(url: item.image.flatMap { MusicSite.cover($0.absoluteString) }) { phase in
+            if let image = phase.image { image.resizable().scaledToFill() }
+            else { placeholder }
+        }
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            LinearGradient(colors: [.indigo.opacity(0.16), .purple.opacity(0.06)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            Image(systemName: item.kind.icon).font(.title2).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -96,13 +125,14 @@ struct ShelfView: View {
 
 struct ShelfItems: View {
     @Environment(MusicSession.self) private var session
+    @AppStorage("browseLayout") private var layout = BrowseLayout.automatic
     let items: [CatalogItem]
     var limit: Int?
 
     var body: some View {
         let shown = Array(items.prefix(limit ?? items.count))
-        if items.allSatisfy({ $0.kind == .song }) {
-            let compact = limit != nil
+        if layout != .grid && items.allSatisfy({ $0.kind == .song }) {
+            let compact = limit != nil && layout == .automatic
             LazyVGrid(columns: [GridItem(compact ? .adaptive(minimum: 315, maximum: 540) : .flexible(),
                                          spacing: 28)], spacing: 0) {
                 ForEach(shown.indices, id: \.self) { index in
@@ -124,6 +154,32 @@ struct ShelfItems: View {
                         }
                         .padding(13).background(.quaternary, in: RoundedRectangle(cornerRadius: 9))
                     }.buttonStyle(.plain)
+                }
+            }
+        } else if layout == .list {
+            LazyVStack(spacing: 0) {
+                ForEach(shown.indices, id: \.self) { index in
+                    let item = shown[index]
+                    if item.kind == .song {
+                        SongRow(song: item) { session.play(items, from: item) }
+                    } else {
+                        HStack {
+                            NavigationLink(value: item) {
+                                HStack(spacing: 12) {
+                                    Cover(item: item, radius: 5).frame(width: 42, height: 42)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(item.title).fontWeight(.medium)
+                                        if !item.subtitle.isEmpty {
+                                            Text(item.subtitle).font(.callout).foregroundStyle(.secondary)
+                                        }
+                                    }.lineLimit(1)
+                                    Spacer()
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                            if item.kind != .category { SaveButton(item: item) }
+                        }.padding(.vertical, 7)
+                    }
+                    Divider().padding(.leading, 54)
                 }
             }
         } else {
@@ -167,7 +223,7 @@ private struct SongRow: View {
     @State private var hovering = false
 
     var body: some View {
-        let active = session.queue.current?.key == song.key
+        let active = session.queue.current?.id == song.id
         HStack(spacing: 14) {
             Button(action: play) {
                 HStack(spacing: 12) {

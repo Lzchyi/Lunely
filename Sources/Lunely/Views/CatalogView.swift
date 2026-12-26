@@ -13,8 +13,16 @@ struct CatalogView: View {
     @State private var fetching = true
     @State private var error: String?
     @State private var generation = 0
-    @State private var lastLoad: LoadKey?
+    @State private var displayed: CatalogCache.Key?
+    @State private var position = ScrollPosition(edge: .top)
+    @State private var offset: CGFloat = 0
+    @State private var retryCursor: String?
+    @State private var forceRefresh = false
     @State private var pagination: Task<Void, Never>?
+
+    private var key: CatalogCache.Key {
+        .init(route: request, generation: session.account.generation, signedIn: session.account.status == .signedIn)
+    }
 
     private var request: CatalogRequest {
         if case .search(let term, _) = route { return .search(term, selectedFilter) }
@@ -51,7 +59,7 @@ struct CatalogView: View {
                     VStack(spacing: 12) {
                         Label(error, systemImage: "exclamationmark.circle").foregroundStyle(.secondary)
                         Button("Try Again") {
-                            if page.continuation == nil { generation += 1 } else { more() }
+                            if retryCursor == nil { refresh() } else { more() }
                         }
                     }.frame(maxWidth: .infinity, minHeight: 140)
                 } else if page.continuation != nil {
@@ -64,7 +72,11 @@ struct CatalogView: View {
                 }
             }
             .padding(.horizontal, 30).padding(.top, 16).padding(.bottom, 40)
-            .id(LoadKey(request: request, generation: generation))
+            .id(key)
+        }
+        .scrollPosition($position)
+        .onScrollGeometryChange(for: CGFloat.self) { max(0, $0.contentOffset.y + $0.contentInsets.top) } action: { _, y in
+            offset = y
         }
         .background {
             if let web = reader.view {
@@ -73,39 +85,58 @@ struct CatalogView: View {
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
         }
-        .task(id: LoadKey(request: request, generation: generation)) {
-            let key = LoadKey(request: request, generation: generation)
-            guard lastLoad != key else { return }
-            lastLoad = nil
+        .task(id: LoadKey(key: key, refresh: generation)) {
+            let target = key
             pagination?.cancel()
-            page = CatalogPage()
-            await load(request, refresh: generation > 0)
-            if !Task.isCancelled && error == nil { lastLoad = key }
+            error = nil
+            if displayed != target {
+                if let displayed { session.pages.remember(offset, for: displayed) }
+                displayed = target
+                let cached = session.pages[target]
+                page = cached?.page ?? CatalogPage()
+                if selectedFilter == nil { filters = page.filters }
+                lastSync = cached?.date
+                offset = cached?.offset ?? 0
+                let y = offset
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                position.scrollTo(y: y)
+            }
+            if !forceRefresh, let entry = session.pages[target], entry.fresh() {
+                show(entry)
+                fetching = false
+                return
+            }
+            forceRefresh = false
+            await load(target)
         }
         .onChange(of: session.libraryRevision) {
-            if request.accountURL != nil { generation += 1 }
+            if request.accountURL != nil { refresh() }
         }
         .onChange(of: phase) {
             if phase == .active, !fetching, let lastSync, Date().timeIntervalSince(lastSync) >= 300 {
-                generation += 1
+                refresh()
             }
         }
         .onDisappear {
             pagination?.cancel()
-            reader.stop()
+            if let displayed { session.pages.remember(offset, for: displayed) }
+            displayed = nil
+            if !fetching { reader.stop() }
             fetching = false
         }
         .toolbar {
+            ToolbarItem { LayoutPicker() }
             ToolbarItem {
-                Button("Refresh", systemImage: "arrow.clockwise") { generation += 1 }
+                Button("Refresh", systemImage: "arrow.clockwise") { refresh() }
                     .keyboardShortcut("r").disabled(fetching)
             }
         }
     }
 
     private struct LoadKey: Hashable {
-        var request: CatalogRequest
-        var generation: Int
+        var key: CatalogCache.Key
+        var refresh: Int
     }
 
     private var editablePlaylist: CatalogItem? {
@@ -173,34 +204,40 @@ struct CatalogView: View {
             .accessibilityAddTraits(active ? .isSelected : [])
     }
 
-    private func more() {
-        guard let cursor = page.continuation, !fetching else { return }
-        pagination = Task { await load(request, cursor: cursor) }
+    private func refresh() {
+        forceRefresh = true
+        generation += 1
     }
 
-    private func load(_ route: CatalogRequest, cursor: String? = nil, refresh: Bool = false) async {
+    private func more() {
+        guard let cursor = page.continuation, !fetching else { return }
+        let target = key
+        pagination = Task { await load(target, cursor: cursor) }
+    }
+
+    private func show(_ entry: CatalogCache.Entry) {
+        page = entry.page
+        lastSync = entry.date
+        if selectedFilter == nil { filters = page.filters }
+    }
+
+    private func load(_ target: CatalogCache.Key, cursor: String? = nil) async {
         fetching = true
         error = nil
-        defer { if !Task.isCancelled { fetching = false } }
+        retryCursor = cursor
+        defer { if !Task.isCancelled && target == key { fetching = false } }
         do {
-            if session.account.status == .signedIn, route.accountURL != nil {
-                let snapshot = try await reader.load(route, after: Int(cursor ?? "") ?? 0)
-                try Task.checkCancellation()
-                guard session.account.status == .signedIn else { return }
-                lastSync = Date()
-                page = snapshot
-                return
+            let entry = try await session.pages.load(target, cursor: cursor, previous: page) { [reader, catalog = session.catalog] in
+                if target.personal {
+                    return try await reader.load(target.route, after: Int(cursor ?? "") ?? 0)
+                }
+                return try await catalog.load(target.route, continuation: cursor)
             }
-            let result = try await session.catalog.load(route, continuation: cursor, refresh: refresh)
             try Task.checkCancellation()
-            if cursor == nil {
-                page = result
-                if selectedFilter == nil { filters = result.filters }
-            } else {
-                page.append(result)
-            }
+            guard target == key else { return }
+            show(entry)
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, target == key, !(error is CancellationError) else { return }
             reader.stop()
             if case CatalogError.signedOut = error {
                 session.account.cleared()

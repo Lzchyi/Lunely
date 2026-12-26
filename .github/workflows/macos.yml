@@ -1,0 +1,19 @@
+name: macOS
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Test local fixtures
+        run: swift test
+      - name: Build and verify the sandboxed app
+        run: ./script/build_and_run.sh --build-only
+      - name: Check release tag against the built bundle
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: ./script/verify_version.sh "$GITHUB_REF_NAME"

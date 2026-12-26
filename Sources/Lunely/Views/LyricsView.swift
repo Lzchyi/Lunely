@@ -72,13 +72,18 @@ struct LyricsView: View {
         message = nil
         follow = true
         do {
-            try await Task.sleep(for: .milliseconds(500))
-            let record = try await Lyrics.lookup(song, duration: session.playback.duration)
+            let listed = Lyrics.seconds(song.duration)
+            for _ in 0..<16 where session.playback.duration <= 0 && listed == nil {
+                try await Task.sleep(for: .milliseconds(250))
+            }
+            try Task.checkCancellation()
+            guard enabled, session.queue.current?.id == song.id else { return }
+            let record = try await Lyrics.lookup(song, duration: listed ?? session.playback.duration)
             try Task.checkCancellation()
             guard let record else { message = "No matching lyrics"; return }
             if record.instrumental { message = "Instrumental"; return }
             lines = LyricLine.parse(record.syncedLyrics ?? "")
-            plain = record.plainLyrics ?? ""
+            plain = record.plainLyrics?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if lines.isEmpty && plain.isEmpty { message = "Lyrics unavailable" }
         } catch {
             if !Task.isCancelled { message = "Couldn’t load lyrics" }

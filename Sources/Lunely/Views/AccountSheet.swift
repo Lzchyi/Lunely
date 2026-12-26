@@ -32,7 +32,7 @@ struct AccountSheet: View {
                 .overlay { if flow.returned { verification } }
         }
         .frame(width: 535, height: 590)
-        .onAppear { session.account.cancel(); flow.start(step) }
+        .onAppear { session.accountOpened(); flow.start(step) }
         .onChange(of: flow.returned) {
             if flow.returned { session.checkAccount() }
             else { session.account.cancel() }

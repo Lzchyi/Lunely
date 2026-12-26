@@ -15,13 +15,18 @@ private struct Node {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    var art: URL? {
-        for wrapper in ["thumbnail", "thumbnailRenderer"] {
+    var art: [Artwork] {
+        ["thumbnail", "thumbnailRenderer"].flatMap { wrapper -> [Artwork] in
             let images = self[wrapper]["musicThumbnailRenderer"]["thumbnail"]["thumbnails"].list
-            if let url = images.reversed().compactMap({ MusicSite.cover($0["url"].string) }).first { return url }
+            return images.compactMap { image in
+                guard let url = MusicSite.cover(image["url"].string) else { return nil }
+                let width = image["width"].raw as? Int ?? 0
+                let height = image["height"].raw as? Int ?? 0
+                return Artwork(url: url, pixels: max(0, min(width, height)))
+            }
         }
-        return nil
     }
+
 }
 
 enum CatalogParser {
@@ -37,23 +42,47 @@ enum CatalogParser {
         let header = sections.flatMap { $0["contents"].list }
             .map { $0["musicResponsiveHeaderRenderer"] }.first(where: \.exists)
         let artist = header?["straplineTextOne"].text ?? ""
-        let image = header?.art
+        let image = header?.art ?? []
         var page = CatalogPage()
         var loose: [CatalogItem] = []
         let isSearch = request.endpoint == "search"
 
-        func next(_ renderer: Node) {
-            if let key = renderer["continuations"].list.first?["nextContinuationData"]["continuation"].string,
-               !key.isEmpty { page.continuation = key }
+        // Prefer the cursor for the entire page over a nested shelf's cursor.
+        var shelfCursors: [String] = []
+        var shelfTitle: String?
+        func cursor(_ row: Node, pageLevel: Bool) {
+            let endpoint = row["continuationItemRenderer"]["continuationEndpoint"]
+            let nested = endpoint["commandExecutorCommand"]["commands"].list
+            let keys = [endpoint["continuationCommand"]["token"].string,
+                        row["nextContinuationData"]["continuation"].string,
+                        row["continuationCommand"]["token"].string] + nested.map { $0["continuationCommand"]["token"].string }
+            guard let key = keys.first(where: { !$0.isEmpty }) else { return }
+            if pageLevel { page.continuation = key }
+            else if !shelfCursors.contains(key) {
+                shelfCursors.append(key)
+                page.cursorTitles[key] = shelfTitle
+            }
+        }
+
+        func next(_ renderer: Node, pageLevel: Bool = false) {
+            for row in renderer["continuations"].list { cursor(row, pageLevel: pageLevel) }
         }
 
         func add(_ rows: [Node], title: String) {
+            shelfTitle = title
+            for row in rows where row["continuationItemRenderer"].exists { cursor(row, pageLevel: false) }
+            var entries = Set<String>()
             let values = rows.compactMap { item($0, artist: artist, artwork: image) }
+                .filter { $0.playlistEntry == nil || entries.insert($0.id).inserted }
             if !values.isEmpty { page.shelves.append(Shelf(title: title, items: values)) }
         }
 
         func visit(_ row: Node) {
-            if row["itemSectionRenderer"].exists {
+            if row["continuationItemRenderer"].exists {
+                cursor(row, pageLevel: true)
+            } else if row["itemSectionRenderer"].exists {
+                shelfTitle = nil
+                next(row["itemSectionRenderer"])
                 for child in row["itemSectionRenderer"]["contents"].list { visit(child) }
             } else if row["musicCarouselShelfRenderer"].exists {
                 let shelf = row["musicCarouselShelfRenderer"]
@@ -89,17 +118,32 @@ enum CatalogParser {
                 }
             }
             for row in section["contents"].list { visit(row) }
-            next(section)
+            next(section, pageLevel: true)
         }
 
         let more = root["continuationContents"]
         for name in ["sectionListContinuation", "musicShelfContinuation", "musicPlaylistShelfContinuation", "gridContinuation"] {
             guard more[name].exists else { continue }
             for row in more[name]["contents"].list + more[name]["items"].list { visit(row) }
-            next(more[name])
+            next(more[name], pageLevel: true)
         }
-        for action in root["onResponseReceivedActions"].list {
-            for row in action["appendContinuationItemsAction"]["continuationItems"].list { visit(row) }
+        var hasActions = false
+        for group in ["onResponseReceivedActions", "onResponseReceivedEndpoints", "onResponseReceivedCommands"] {
+            for action in root[group].list {
+                for name in ["appendContinuationItemsAction", "reloadContinuationItemsCommand"] {
+                    let items = action[name]["continuationItems"]
+                    guard items.exists else { continue }
+                    hasActions = true
+                    for row in items.list { visit(row) }
+                    next(action[name], pageLevel: true)
+                }
+            }
+        }
+        if page.continuation == nil {
+            page.continuation = shelfCursors.first
+            page.remainingCursors = Array(shelfCursors.dropFirst())
+        } else {
+            page.cursorTitles.removeAll()
         }
         if !loose.isEmpty {
             var seen = Set<String>()
@@ -109,12 +153,12 @@ enum CatalogParser {
                 if !matches.isEmpty { page.shelves.append(Shelf(title: kind.rawValue, items: matches)) }
             }
         }
-        if isNextPage && page.shelves.isEmpty && (!tabs.isEmpty || more.exists) { return CatalogPage() }
+        if isNextPage && page.shelves.isEmpty && (!tabs.isEmpty || !sections.isEmpty || more.exists || hasActions) { return CatalogPage() }
         guard !page.shelves.isEmpty || (isSearch && !sections.isEmpty) else { throw CatalogError.format }
         return page
     }
 
-    private static func item(_ row: Node, artist: String, artwork: URL?) -> CatalogItem? {
+    private static func item(_ row: Node, artist: String, artwork: [Artwork]) -> CatalogItem? {
         let keys = ["musicResponsiveListItemRenderer", "musicTwoRowItemRenderer",
                     "musicCardShelfRenderer", "musicNavigationButtonRenderer"]
         guard let renderer = keys.map({ row[$0] }).first(where: \.exists) else { return nil }
@@ -126,7 +170,13 @@ enum CatalogParser {
                          titleNode["runs"].list.first?["navigationEndpoint"] ?? Node(nil)]
         let details = columns.dropFirst().first ?? renderer["subtitle"]
         let parts = details.text.components(separatedBy: " • ")
-        let image = renderer.art ?? artwork
+        let own = renderer.art
+        let options = (own.isEmpty ? artwork : own).sorted { $0.pixels < $1.pixels }
+        let standard = options.first { (240...480).contains($0.pixels) }
+            ?? options.last { (80..<240).contains($0.pixels) }
+            ?? options.first { $0.pixels > 480 }
+        let image = (standard ?? options.last)?.url
+        let expanded = options.last
         if let browse = endpoints.map({ $0["browseEndpoint"] }).first(where: \.exists) {
             var key = browse["browseId"].string
             if key.hasPrefix("MPLAUC") { key = String(key.dropFirst(4)) }
@@ -146,7 +196,7 @@ enum CatalogParser {
             }
             let params = browse["params"].string
             return CatalogItem(key: key, kind: kind, title: title, subtitle: details.text,
-                               image: image, parameters: kind == .category && !params.isEmpty ? params : nil)
+                               image: image, expandedArtwork: expanded, parameters: kind == .category && !params.isEmpty ? params : nil)
         }
 
         let ids = [renderer["playlistItemData"]["videoId"].string] + endpoints.map { $0["watchEndpoint"]["videoId"].string }
@@ -160,7 +210,8 @@ enum CatalogParser {
         let time = (fixed ?? parts.last ?? "").trimmingCharacters(in: .whitespaces)
         let duration = time.range(of: #"^\d{1,3}:\d{2}(:\d{2})?$"#, options: .regularExpression) == nil ? "" : time
         return CatalogItem(key: key, kind: .song, title: title, subtitle: byline.isEmpty ? artist : byline,
-                           image: image, duration: duration,
-                           playlistEntry: renderer["playlistItemData"]["playlistSetVideoId"].raw as? String)
+                           image: image, expandedArtwork: expanded, duration: duration,
+                           playlistEntry: ["playlistSetVideoId", "setVideoId"].map { renderer["playlistItemData"][$0].string }
+                               .first { !$0.isEmpty })
     }
 }

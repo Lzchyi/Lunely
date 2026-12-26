@@ -2,17 +2,19 @@ import JavaScriptCore
 import Testing
 @testable import Lunely
 
+// The JavaScript runs on plain objects. No web views, sign-in or media.
 @MainActor
-@Test func playerBridgeIsOriginBoundAndClampsControls() throws {
+@Test func playerBridgeGuardsOriginClampsControlsAndReportsCompletion() throws {
     let context = try #require(JSContext())
     context.evaluateScript("""
-    const location = {origin: 'https://accounts.google.com', pathname: '/watch', search: '?v=a-b_cdEF123'};
-    class URLSearchParams { constructor(search) { this.search = search; } get(key) { return key === 'v' ? 'a-b_cdEF123' : null; } }
-    let reads = 0;
-    const media = {currentTime: 10, duration: 90, seekable: {length: 1}, volume: 0.4, paused: false, ended: false, addEventListener() {}};
-    const document = {querySelector: s => { reads++; return s === '#movie_player.ad-showing' ? null : media; }};
-    const expectedID = 'a-b_cdEF123';
-    const outputVolume = 0.4;
+    const location = {origin: 'https://accounts.google.com', pathname: '/watch'};
+    const expectedID = 'abcdefghijk';
+    const outputVolume = 0.5;
+    const URLSearchParams = class { get() { return expectedID } };
+    let reads = 0, handler, ad = false;
+    const media = { currentTime: 10, duration: 90, seekable: {length: 1}, volume: 0.4, paused: false,
+                    addEventListener: (name, callback) => handler = callback };
+    const document = { querySelector: s => { reads++; return s.includes('ad-showing') ? ad : media; } };
     const run = async (command, value) => { \(PlayerBridge.function) };
     run('volume', 0);
     """)
@@ -24,7 +26,11 @@ import Testing
     run('volume', 4);
     run('seek', 150);
     """)
-    #expect(context.exception == nil)
     #expect(context.evaluateScript("media.volume").toDouble() == 1)
     #expect(context.evaluateScript("media.currentTime").toDouble() == 90)
+    context.evaluateScript("let done = false; ad = true; run('seek', 10); handler(); run('snapshot').then(result => done = result.finished);")
+    #expect(context.evaluateScript("media.currentTime").toDouble() == 90)
+    #expect(!context.evaluateScript("done").toBool())
+    context.evaluateScript("ad = false; handler(); run('snapshot').then(result => done = result.finished);")
+    #expect(context.evaluateScript("done").toBool())
 }

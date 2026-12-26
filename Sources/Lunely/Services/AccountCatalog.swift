@@ -179,7 +179,7 @@ final class AccountCatalog: NSObject, WKNavigationDelegate, WKUIDelegate {
         if (!data || !(data.contents || data.items)) continue;
         contents.push({[kind]: data});
         if (node.clientHeight) last = node;
-        if (data.continuations?.length || data.contents?.some(row => row.continuationItemRenderer)) more = true;
+        if (data.continuations?.length || (data.contents || data.items)?.some(row => row.continuationItemRenderer)) more = true;
     }
     // The PL prefix is shared by owned and followed playlists.
     let editable = false;
@@ -215,7 +215,7 @@ final class AccountCatalog: NSObject, WKNavigationDelegate, WKUIDelegate {
         'musicResponsiveListItemFixedColumnRenderer','text','runs','simpleText','playlistItemData','playlistSetVideoId','videoId',
         'navigationEndpoint','watchEndpoint','browseEndpoint','browseId','browseEndpointContextSupportedConfigs',
         'browseEndpointContextMusicConfig','pageType','thumbnail','thumbnailRenderer','musicThumbnailRenderer',
-        'thumbnails','url'
+        'thumbnails','url','width','height','setVideoId'
     ];
     return {more, editable, content: JSON.stringify({contents:{sectionListRenderer:{contents}}},fields)};
     """

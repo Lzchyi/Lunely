@@ -40,24 +40,68 @@ enum Lyrics {
         parts.queryItems = fields
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         var request = URLRequest(url: parts.url!, timeoutInterval: 12)
-        request.setValue("Lunely v0.4 (https://github.com/Lzchyi/Lunely)", forHTTPHeaderField: "User-Agent")
+        request.setValue(MusicSite.userAgent, forHTTPHeaderField: "User-Agent")
         request.httpShouldHandleCookies = false
         return request
     }
 
+    static func seconds(_ label: String) -> Double? {
+        let fields = label.split(separator: ":", omittingEmptySubsequences: false)
+        let numbers = fields.compactMap { Int($0) }
+        guard (2...3).contains(fields.count), numbers.count == fields.count,
+              (0...999).contains(numbers[0]), numbers.dropFirst().allSatisfy({ (0..<60).contains($0) }) else { return nil }
+        let seconds = numbers.reduce(0) { $0 * 60 + $1 }
+        return seconds > 0 ? Double(seconds) : nil
+    }
+
+    // Strip publishing labels only. A live take, remix, acoustic version
+    // or remaster remains part of the title and must match the candidate.
+    private static func title(_ value: String) -> String {
+        value.replacingOccurrences(
+            of: #"(?i)\s*[\[(]\s*(?:(?:official\s+)?(?:music video|video|audio|lyric video|lyrics)|(?:feat\.?|ft\.?)\s+[^)\]]+)\s*[)\]]"#,
+            with: " ", options: .regularExpression
+        ).trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func artist(_ value: String) -> String {
+        value.replacingOccurrences(of: #"(?i)(?:\s+-\s+topic$|,\s+.*$|\s+(?:feat\.?|ft\.?)\s+.*$)"#,
+                                   with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func normalized(_ value: String) -> String {
+        value.folding(options: [.diacriticInsensitive, .caseInsensitive, .widthInsensitive],
+                      locale: Locale(identifier: "en_US_POSIX"))
+            .components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
     static func best(_ records: [LyricRecord], for song: CatalogItem, duration: Double) -> LyricRecord? {
-        let candidates = records.filter {
-            ($0.instrumental || $0.plainLyrics?.isEmpty == false || $0.syncedLyrics?.isEmpty == false)
-                && (duration <= 0 || abs($0.duration - duration) <= 8)
+        let name = normalized(title(song.title))
+        let fullArtist = normalized(song.subtitle)
+        let lead = normalized(artist(song.subtitle))
+        guard !name.isEmpty, !lead.isEmpty else { return nil }
+        var best: LyricRecord?
+        var lowest = Double.infinity
+        for record in records {
+            guard normalized(title(record.trackName)) == name else { continue }
+            let credit = normalized(record.artistName)
+            let exact = credit == fullArtist
+            let delta = duration > 0 ? abs(record.duration - duration) : 0
+            let primaryOnly = (credit == lead || fullArtist == lead) && normalized(artist(record.artistName)) == lead
+            guard delta <= 8, exact || (duration > 0 && delta <= 3 && primaryOnly) else { continue }
+            let synced = !LyricLine.parse(record.syncedLyrics ?? "").isEmpty
+            let plain = record.plainLyrics?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard record.instrumental || synced || plain?.isEmpty == false else { continue }
+            let score = delta + (exact ? 0 : 5) + (synced ? 0 : 1)
+            if score < lowest { lowest = score; best = record }
         }
-        func score(_ record: LyricRecord) -> Double {
-            var value = duration > 0 ? abs(record.duration - duration) : 0
-            if record.trackName.localizedCaseInsensitiveCompare(song.title) != .orderedSame { value += 10 }
-            if record.artistName.localizedCaseInsensitiveCompare(song.subtitle) != .orderedSame { value += 4 }
-            if record.syncedLyrics?.isEmpty != false { value += 2 }
-            return value
-        }
-        return candidates.min { score($0) < score($1) }
+        return best
+    }
+
+    static func fallback(_ song: CatalogItem) -> CatalogItem? {
+        let clean = title(song.title)
+        let lead = artist(song.subtitle)
+        guard !clean.isEmpty, !lead.isEmpty, clean != song.title || lead != song.subtitle else { return nil }
+        return CatalogItem(key: song.key, kind: .song, title: clean, subtitle: lead)
     }
 
     static func lookup(_ song: CatalogItem, duration: Double) async throws -> LyricRecord? {
@@ -66,9 +110,15 @@ enum Lyrics {
         config.urlCredentialStorage = nil
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
-        let (data, reply) = try await session.data(for: query(song), delegate: NoRedirect())
-        guard (reply as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-        return best(try JSONDecoder().decode([LyricRecord].self, from: data), for: song, duration: duration)
+        guard !song.subtitle.isEmpty else { return nil }
+        for candidate in [song, fallback(song)].compactMap({ $0 }) {
+            try Task.checkCancellation()
+            let (data, reply) = try await session.data(for: query(candidate), delegate: NoRedirect())
+            guard (reply as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            let records = try JSONDecoder().decode([LyricRecord].self, from: data)
+            if let found = best(records, for: song, duration: duration) { return found }
+        }
+        return nil
     }
 
     private final class NoRedirect: NSObject, URLSessionTaskDelegate {

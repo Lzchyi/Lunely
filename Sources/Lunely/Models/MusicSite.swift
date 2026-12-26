@@ -1,6 +1,11 @@
 import Foundation
 
 enum MusicSite {
+    static var userAgent: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
+        return "Lunely/\(version) (macOS, https://github.com/Lzchyi/Lunely)"
+    }
+
     static let home = URL(string: "https://music.youtube.com/")!
 
     // Start a fresh, interactive account choice. Never reuse a stalled request's

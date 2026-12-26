@@ -17,32 +17,36 @@ struct ContentView: View {
 
     var body: some View {
         @Bindable var session = session
-        NavigationSplitView(columnVisibility: $columns) {
-            sidebar.navigationSplitViewColumnWidth(min: 186, ideal: 212, max: 280)
-        } detail: {
-            NavigationStack(path: $path) {
-                Group {
-                    switch selection ?? .home {
-                    case .home:
-                        if session.account.status == .checking { ProgressView() }
-                        else { CatalogView(route: .home, title: "Home") }
-                    case .cloud(let section):
-                        if session.account.status == .signedIn {
-                            CatalogView(route: .library(section), title: section.rawValue).id(section)
-                        } else { ProgressView() }
-                    case .explore: CatalogView(route: .explore, title: "Explore")
-                    case .search: CatalogView(route: .search(query, nil), title: query).id(query)
-                    case .listening:
-                        ListeningView { select(.home) }
-                    case .library(let kind):
-                        LibraryView(kind: kind) { select(.explore) }.id(kind)
+        // Split-view navigation can replace the whole detail column on push.
+        // Keep transport outside it and let layout reserve its actual height.
+        VStack(spacing: 0) {
+            NavigationSplitView(columnVisibility: $columns) {
+                sidebar.navigationSplitViewColumnWidth(min: 186, ideal: 212, max: 280)
+            } detail: {
+                NavigationStack(path: $path) {
+                    Group {
+                        switch selection ?? .home {
+                        case .home:
+                            if session.account.status == .checking { ProgressView() }
+                            else { CatalogView(route: .home, title: "Home") }
+                        case .cloud(let section):
+                            if session.account.status == .signedIn {
+                                CatalogView(route: .library(section), title: section.rawValue).id(section)
+                            } else { ProgressView() }
+                        case .explore: CatalogView(route: .explore, title: "Explore")
+                        case .search: CatalogView(route: .search(query, nil), title: query).id(query)
+                        case .listening:
+                            ListeningView { select(.home) }
+                        case .library(let kind):
+                            LibraryView(kind: kind) { select(.explore) }.id(kind)
+                        }
+                    }
+                    .navigationDestination(for: CatalogItem.self) { item in
+                        CatalogView(route: .collection(item), title: item.title)
                     }
                 }
-                .navigationDestination(for: CatalogItem.self) { item in
-                    CatalogView(route: .collection(item), title: item.title)
-                }
+                .id(session.account.generation)
             }
-            .id(session.account.status)
             .navigationTitle("")
             .toolbar {
                 ToolbarItem {
@@ -71,21 +75,17 @@ struct ContentView: View {
                     else { QueueView() }
                 }.inspectorColumnWidth(min: 245, ideal: 310, max: 420)
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 0) {
-                    if let message = session.failure {
-                        HStack {
-                            Text(message).font(.callout)
-                            Spacer()
-                            Button("Retry") { session.loadCurrent() }
-                            Button("Account") { session.accountStep = .login }
-                            Button("Dismiss", systemImage: "xmark") { session.failure = nil }.labelStyle(.iconOnly)
-                        }.padding(12).background(.bar)
-                    }
-                    if session.queue.current != nil && (selection != .listening || !path.isEmpty) {
-                        CompactPlayer { select(.listening) }
-                    }
-                }
+            if let message = session.failure {
+                HStack {
+                    Text(message).font(.callout)
+                    Spacer()
+                    Button("Retry") { session.loadCurrent() }
+                    Button("Account") { session.accountStep = .login }
+                    Button("Dismiss", systemImage: "xmark") { session.failure = nil }.labelStyle(.iconOnly)
+                }.padding(12).background(.bar)
+            }
+            if session.queue.current != nil && (selection != .listening || !path.isEmpty) {
+                CompactPlayer { select(.listening) }
             }
         }
         .background {
@@ -97,9 +97,11 @@ struct ContentView: View {
         }
         .onChange(of: session.nowPlayingRequest) { select(.listening) }
         .task { await session.monitor() }
-        .onChange(of: session.account.status) {
+        .onChange(of: session.account.generation) {
             path = []
-            session.renamedPlaylists.removeAll()
+            query = ""
+            text = ""
+            if selection == .search { select(.home) }
             if session.account.status != .signedIn, case .cloud = selection { select(.home) }
         }
         .onChange(of: selection) { path = [] }
