@@ -29,9 +29,9 @@ Lunely gives it a dedicated place on your desktop: a quiet, focused window for f
 
 ## Download
 
-**[Download Lunely v0.4.0 for macOS](https://github.com/Lzchyi/Lunely/releases/tag/v0.4.0)** · Early preview · Apple silicon (arm64) · macOS 15+
+**[Download Lunely v0.4.1 (build 9) for macOS](https://github.com/Lzchyi/Lunely/releases/download/v0.4.1/Lunely-0.4.1-build9-arm64.zip)** · Early preview · Apple silicon (arm64) · macOS 15+
 
-Unzip the download and open Lunely.app. The supplied build is not notarized.
+Unzip the download and open Lunely.app. This preview is ad-hoc signed and has not been notarized. See the [release notes and SHA-256 checksum](https://github.com/Lzchyi/Lunely/releases/tag/v0.4.1).
 
 ## Build from source
 
@@ -59,21 +59,21 @@ Google sign-in and website storage stay in WebKit. Public catalog requests use a
 
 When enabled, the lyrics panel sends track titles and artist names to LRCLIB. You can disable it anytime. Clearing website data stops playback and clears the local WebKit session without deleting bookmarks. Google/YouTube and LRCLIB receive the relevant network requests; their own terms, data collection and access rules apply.
 
-## In development
+## New in v0.4.1
 
-The source build offers list and grid layouts. Open Lyrics and Up Next together to stack them in the right panel. Returning to a collection can reuse its in-memory page for five minutes. Use ⌘R to refresh. Switching accounts or rechecking sign-in clears the temporary queue, search and cached pages. Bookmarks under On My Mac remain in place.
+The compact player stays below the music list and leaves the sidebar full height. Choose List or Grid in the toolbar. Open Lyrics and Up Next together to stack them in the right panel. Returning to a collection can reuse its in-memory page for five minutes. Use ⌘R to refresh. Switching accounts or rechecking sign-in clears the temporary queue, search and cached pages. Bookmarks under On My Mac remain in place.
 
 The lyrics panel uses the track duration locally to compare LRCLIB results. It can retry with a shorter artist name or a cleaned-up title. A missing match may mean the provider lacks that version.
 
 ## Roadmap
 
-The [issue tracker](https://github.com/Lzchyi/Lunely/issues) is the living development checklist. Milestones below are proposed, not release commitments. Items remain open until verified.
+The [issue tracker](https://github.com/Lzchyi/Lunely/issues) covers ongoing verification and research.
 
 | Focus | Open work |
 | --- | --- |
-| **Next — reliability** | Player layout [#1](https://github.com/Lzchyi/Lunely/issues/1), [#2](https://github.com/Lzchyi/Lunely/issues/2) · navigation cache [#3](https://github.com/Lzchyi/Lunely/issues/3) · account state [#7](https://github.com/Lzchyi/Lunely/issues/7) · playback and load ordering [#8](https://github.com/Lzchyi/Lunely/issues/8), [#9](https://github.com/Lzchyi/Lunely/issues/9) · pagination and duplicate entries [#10](https://github.com/Lzchyi/Lunely/issues/10), [#11](https://github.com/Lzchyi/Lunely/issues/11) · release metadata [#12](https://github.com/Lzchyi/Lunely/issues/12) · regression tests [#13](https://github.com/Lzchyi/Lunely/issues/13) |
-| **Planned — listening & browsing** | Lyrics [#4](https://github.com/Lzchyi/Lunely/issues/4) · sharper artwork [#5](https://github.com/Lzchyi/Lunely/issues/5) · optional grid layouts [#6](https://github.com/Lzchyi/Lunely/issues/6) |
-| **Research** | On-device audio enhancement feasibility ([research notes](docs/audio-enhancement.md)) [#14](https://github.com/Lzchyi/Lunely/issues/14) |
+| **Playback and accounts** | Verify [account switching](https://github.com/Lzchyi/Lunely/issues/7), [rapid playback controls](https://github.com/Lzchyi/Lunely/issues/8) and [track changes on slow connections](https://github.com/Lzchyi/Lunely/issues/9) in live sessions. |
+| **Listening** | Check [lyrics coverage](https://github.com/Lzchyi/Lunely/issues/4) and [Retina artwork](https://github.com/Lzchyi/Lunely/issues/5) with real tracks. |
+| **Research** | Evaluate [on-device audio enhancement](https://github.com/Lzchyi/Lunely/issues/14) using authorized local audio. See the [research notes](docs/audio-enhancement.md). |
 
 Reports about specific tracks or views are especially helpful. Please include the app version, macOS version, steps to reproduce and expected behavior, without account identifiers or credentials.
 
