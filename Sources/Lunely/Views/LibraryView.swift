@@ -47,6 +47,6 @@ struct LibraryView: View {
                 }
             }
         }
-        .toolbar { ToolbarItem { LayoutPicker() } }
+        .toolbar { ToolbarItem(placement: .navigation) { LayoutPicker() } }
     }
 }

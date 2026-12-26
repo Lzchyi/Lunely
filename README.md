@@ -61,7 +61,7 @@ When enabled, the lyrics panel sends track titles and artist names to LRCLIB. Yo
 
 ## In development
 
-The source build offers automatic, list and grid layouts. Returning to a collection can reuse its in-memory page for five minutes. Use ⌘R to refresh. Switching accounts or rechecking sign-in clears the temporary queue, search and cached pages. Bookmarks under On My Mac remain in place.
+The source build offers list and grid layouts. Open Lyrics and Up Next together to stack them in the right panel. Returning to a collection can reuse its in-memory page for five minutes. Use ⌘R to refresh. Switching accounts or rechecking sign-in clears the temporary queue, search and cached pages. Bookmarks under On My Mac remain in place.
 
 The lyrics panel uses the track duration locally to compare LRCLIB results. It can retry with a shorter artist name or a cleaned-up title. A missing match may mean the provider lacks that version.
 

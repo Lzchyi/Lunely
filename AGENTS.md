@@ -21,7 +21,7 @@ Lunely is a single-window SwiftUI macOS app built with Swift Package Manager. Mu
 
 ## Catalog and release checks
 
-- CatalogCache stores only in-memory page snapshots keyed by account generation and route. Invalidate signed-in pages after edits and all pages on session changes. Keep the transport outside NavigationSplitView so nested destinations cannot replace it.
+- CatalogCache stores only in-memory page snapshots keyed by account generation and route. Invalidate signed-in pages after edits and all pages on session changes. Wrap the detail root and each pushed destination in playerPage. The player reserves space in the detail column, leaving both side panels full-height. Lyrics and Up Next can be open together.
 - Resources/Info.plist is the version source. Bump the version and integer build together. After the build, run ./script/verify_version.sh vX.Y.Z with the intended tag. Never move a published tag.
 - .github/workflows/macos.yml runs host tests and the build-only script on macOS. Keep tests offline with synthetic fixtures. Never launch simulators. Live sign-in, real account edits, playback and third-party lyrics checks are separate from CI.
 - Cloud-backed folders can attach Finder metadata after signing. For a preview ZIP, use ditto -c -k --norsrc --keepParent on the verified app. Extract into a fresh local temporary directory and run codesign --verify --strict --verbose on that copy before sharing.

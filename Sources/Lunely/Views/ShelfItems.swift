@@ -35,15 +35,14 @@ struct SongButton: View {
 }
 
 private enum BrowseLayout: String {
-    case automatic, list, grid
+    case list, grid
 }
 
 struct LayoutPicker: View {
-    @AppStorage("browseLayout") private var layout = BrowseLayout.automatic
+    @AppStorage("browseLayout") private var layout = BrowseLayout.grid
 
     var body: some View {
         Picker("Browse Layout", selection: $layout) {
-            Label("Automatic", systemImage: "rectangle.grid.1x2").tag(BrowseLayout.automatic).help("Automatic")
             Label("List", systemImage: "list.bullet").tag(BrowseLayout.list).help("List")
             Label("Grid", systemImage: "square.grid.2x2").tag(BrowseLayout.grid).help("Grid")
         }.pickerStyle(.segmented).labelStyle(.iconOnly).labelsHidden().fixedSize()
@@ -125,24 +124,13 @@ struct ShelfView: View {
 
 struct ShelfItems: View {
     @Environment(MusicSession.self) private var session
-    @AppStorage("browseLayout") private var layout = BrowseLayout.automatic
+    @AppStorage("browseLayout") private var layout = BrowseLayout.grid
     let items: [CatalogItem]
     var limit: Int?
 
     var body: some View {
         let shown = Array(items.prefix(limit ?? items.count))
-        if layout != .grid && items.allSatisfy({ $0.kind == .song }) {
-            let compact = limit != nil && layout == .automatic
-            LazyVGrid(columns: [GridItem(compact ? .adaptive(minimum: 315, maximum: 540) : .flexible(),
-                                         spacing: 28)], spacing: 0) {
-                ForEach(shown.indices, id: \.self) { index in
-                    VStack(spacing: 0) {
-                        SongRow(song: shown[index]) { session.play(items, from: shown[index]) }
-                        Divider().padding(.leading, 54)
-                    }
-                }
-            }
-        } else if items.allSatisfy({ $0.kind == .category }) {
+        if items.allSatisfy({ $0.kind == .category }) {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 160), spacing: 12)], spacing: 10) {
                 ForEach(shown.indices, id: \.self) { index in
                     let item = shown[index]

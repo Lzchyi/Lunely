@@ -126,8 +126,8 @@ struct CatalogView: View {
             fetching = false
         }
         .toolbar {
-            ToolbarItem { LayoutPicker() }
-            ToolbarItem {
+            ToolbarItemGroup(placement: .navigation) {
+                LayoutPicker()
                 Button("Refresh", systemImage: "arrow.clockwise") { refresh() }
                     .keyboardShortcut("r").disabled(fetching)
             }

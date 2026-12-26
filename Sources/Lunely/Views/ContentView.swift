@@ -17,76 +17,45 @@ struct ContentView: View {
 
     var body: some View {
         @Bindable var session = session
-        // Split-view navigation can replace the whole detail column on push.
-        // Keep transport outside it and let layout reserve its actual height.
-        VStack(spacing: 0) {
-            NavigationSplitView(columnVisibility: $columns) {
-                sidebar.navigationSplitViewColumnWidth(min: 186, ideal: 212, max: 280)
-            } detail: {
-                NavigationStack(path: $path) {
-                    Group {
-                        switch selection ?? .home {
-                        case .home:
-                            if session.account.status == .checking { ProgressView() }
-                            else { CatalogView(route: .home, title: "Home") }
-                        case .cloud(let section):
-                            if session.account.status == .signedIn {
-                                CatalogView(route: .library(section), title: section.rawValue).id(section)
-                            } else { ProgressView() }
-                        case .explore: CatalogView(route: .explore, title: "Explore")
-                        case .search: CatalogView(route: .search(query, nil), title: query).id(query)
-                        case .listening:
-                            ListeningView { select(.home) }
-                        case .library(let kind):
-                            LibraryView(kind: kind) { select(.explore) }.id(kind)
-                        }
+        NavigationSplitView(columnVisibility: $columns) {
+            sidebar.navigationSplitViewColumnWidth(min: 186, ideal: 212, max: 280)
+        } detail: {
+            NavigationStack(path: $path) {
+                playerPage(fullPlayer: selection == .listening) {
+                    switch selection ?? .home {
+                    case .home:
+                        if session.account.status == .checking { ProgressView() }
+                        else { CatalogView(route: .home, title: "Home") }
+                    case .cloud(let section):
+                        if session.account.status == .signedIn {
+                            CatalogView(route: .library(section), title: section.rawValue).id(section)
+                        } else { ProgressView() }
+                    case .explore: CatalogView(route: .explore, title: "Explore")
+                    case .search: CatalogView(route: .search(query, nil), title: query).id(query)
+                    case .listening:
+                        ListeningView { select(.home) }
+                    case .library(let kind):
+                        LibraryView(kind: kind) { select(.explore) }.id(kind)
                     }
-                    .navigationDestination(for: CatalogItem.self) { item in
+                }
+                .navigationDestination(for: CatalogItem.self) { item in
+                    playerPage {
                         CatalogView(route: .collection(item), title: item.title)
                     }
                 }
-                .id(session.account.generation)
             }
-            .navigationTitle("")
-            .toolbar {
-                ToolbarItem {
-                    Button("Search", systemImage: "magnifyingglass") {
-                        columns = .all
-                        searching = true
-                    }.keyboardShortcut("f")
-                }
-                ToolbarItem {
-                    Button("Lyrics", systemImage: session.showLyrics ? "quote.bubble.fill" : "quote.bubble") {
-                        session.showLyrics.toggle()
-                    }.help("Lyrics").keyboardShortcut("y")
-                }
-                ToolbarItem {
-                    Button("Up Next", systemImage: session.showQueue ? "list.bullet.circle.fill" : "list.bullet") {
-                        session.showQueue.toggle()
-                    }.help("Up Next")
-                }
+            .id(session.account.generation)
+        }
+        .inspector(isPresented: Binding(
+            get: { session.showQueue || session.showLyrics },
+            set: { if !$0 { session.showQueue = false; session.showLyrics = false } }
+        )) {
+            VStack(spacing: 0) {
+                if session.showLyrics { LyricsView().frame(maxHeight: .infinity) }
+                if session.showLyrics && session.showQueue { Divider() }
+                if session.showQueue { QueueView().frame(maxHeight: .infinity) }
             }
-            .inspector(isPresented: Binding(
-                get: { session.showQueue || session.showLyrics },
-                set: { if !$0 { session.showQueue = false; session.showLyrics = false } }
-            )) {
-                Group {
-                    if session.showLyrics { LyricsView() }
-                    else { QueueView() }
-                }.inspectorColumnWidth(min: 245, ideal: 310, max: 420)
-            }
-            if let message = session.failure {
-                HStack {
-                    Text(message).font(.callout)
-                    Spacer()
-                    Button("Retry") { session.loadCurrent() }
-                    Button("Account") { session.accountStep = .login }
-                    Button("Dismiss", systemImage: "xmark") { session.failure = nil }.labelStyle(.iconOnly)
-                }.padding(12).background(.bar)
-            }
-            if session.queue.current != nil && (selection != .listening || !path.isEmpty) {
-                CompactPlayer { select(.listening) }
-            }
+            .inspectorColumnWidth(min: 245, ideal: 310, max: 420)
         }
         .background {
             // Keep the playback surface mounted but never display its page.
@@ -119,6 +88,42 @@ struct ContentView: View {
             }
         } message: {
             Text("This stops playback and removes your local web session. Your local bookmarks stay in On My Mac.")
+        }
+    }
+
+    // Each pushed destination replaces the detail page. Give it its own
+    // footer so the sidebar stays full-height and the last row stays reachable.
+    private func playerPage<Content: View>(fullPlayer: Bool = false,
+                                           @ViewBuilder content: () -> Content) -> some View {
+        @Bindable var session = session
+        return VStack(spacing: 0) {
+            content().frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let message = session.failure {
+                HStack {
+                    Text(message).font(.callout)
+                    Spacer()
+                    Button("Retry") { session.loadCurrent() }
+                    Button("Account") { session.accountStep = .login }
+                    Button("Dismiss", systemImage: "xmark") { session.failure = nil }.labelStyle(.iconOnly)
+                }.padding(12).background(.bar)
+            }
+            if !fullPlayer && session.queue.current != nil {
+                CompactPlayer { select(.listening) }
+            }
+        }
+        .frame(minWidth: 340)
+        .navigationTitle("")
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button("Search", systemImage: "magnifyingglass") {
+                    columns = .all
+                    searching = true
+                }.help("Search").keyboardShortcut("f")
+                Toggle("Lyrics", systemImage: "quote.bubble", isOn: $session.showLyrics)
+                    .toggleStyle(.button).help("Lyrics").keyboardShortcut("y")
+                Toggle("Up Next", systemImage: "list.bullet.circle", isOn: $session.showQueue)
+                    .toggleStyle(.button).help("Up Next")
+            }
         }
     }
 

@@ -29,12 +29,8 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
     @ObservationIgnored private var commands = PlaybackOrder()
     @ObservationIgnored private var navigation = NavigationOrder<WKNavigation>()
-    var showQueue = false {
-        didSet { if showQueue { showLyrics = false } }
-    }
-    var showLyrics = false {
-        didSet { if showLyrics { showQueue = false } }
-    }
+    var showQueue = false
+    var showLyrics = false
     private var revision = 0
     private var ready = false
     private var waitingForAccount = false
