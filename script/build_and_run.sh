@@ -20,6 +20,15 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/Lunely.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" dist
 cp -X "$bin/Lunely" "$app/Contents/MacOS/Lunely"
+# SwiftPM's release debug map includes absolute paths to local object files.
+# Keep the original executable intact for LLDB and strip only the app copy.
+if [[ "$mode" != "--debug" ]]; then
+    xcrun strip -S "$app/Contents/MacOS/Lunely"
+    if LC_ALL=C grep -aFq '/Users/' "$app/Contents/MacOS/Lunely"; then
+        echo "Local home directory paths remain in the release executable" >&2
+        exit 1
+    fi
+fi
 cp -X Resources/Info.plist "$app/Contents/"
 cp -X .build/Lunely.icns "$app/Contents/Resources/"
 codesign --force --sign - --options runtime --entitlements Resources/Lunely.entitlements "$app"

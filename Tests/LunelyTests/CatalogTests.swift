@@ -125,6 +125,35 @@ import Testing
     #expect(song.image?.lastPathComponent == "medium")
     #expect(song.expandedArtwork?.url.lastPathComponent == "large")
     #expect(song.expandedArtwork?.pixels == 960)
+    #expect(song.gridArtworkURL(points: 180, scale: 2) == song.expandedArtwork?.url)
+}
+
+@Test func homeGridUsesDisplayPixelsAndPreservesCompactPreviews() throws {
+    let preview = try #require(URL(string: "https://lh3.googleusercontent.com/album=w226-h226-l90-rj"))
+    let large = try #require(URL(string: "https://lh3.googleusercontent.com/album=w544-h544-l90-rj"))
+    let album = CatalogItem(key: "album", kind: .album, title: "Album", image: preview,
+                            expandedArtwork: Artwork(url: large, pixels: 544))
+    #expect(album.gridArtworkURL(points: 180, scale: 1) == preview)
+    #expect(album.gridArtworkURL(points: 180, scale: 2) == large)
+    #expect(album.gridArtworkURL(points: 42, scale: 2) == preview)
+}
+
+@Test func smallSongCoversUseBoundedSquareRenditionsOnly() throws {
+    func song(_ path: String) throws -> CatalogItem {
+        let url = try #require(URL(string: "https://lh3.googleusercontent.com/cover=" + path))
+        return CatalogItem(key: "song", kind: .song, title: "Song", image: url,
+                           expandedArtwork: Artwork(url: url, pixels: 120))
+    }
+    let small = try song("w120-h120-p-l90-rj")
+    #expect(small.gridArtworkURL(points: 180, scale: 2)?.lastPathComponent == "cover=w384-h384-p-l90-rj")
+    #expect(small.gridArtworkURL(points: 280, scale: 2)?.lastPathComponent == "cover=w512-h512-p-l90-rj")
+    #expect(small.gridArtworkURL(points: 42, scale: 2) == small.image)
+    let square = try song("s120")
+    #expect(square.gridArtworkURL(points: 180, scale: 1)?.lastPathComponent == "cover=s256")
+    for path in ["w120-h90", "w120-h120?sig=test", "s120#test", "w120-h120-unknown", "s90"] {
+        let original = try song(path)
+        #expect(original.gridArtworkURL(points: 180, scale: 2) == original.image)
+    }
 }
 
 @Test func independentShelvesKeepTheirOwnContinuationTargets() throws {

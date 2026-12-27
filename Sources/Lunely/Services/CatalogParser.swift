@@ -30,6 +30,41 @@ private struct Node {
 }
 
 enum CatalogParser {
+    private static func credits(_ nodes: [Node]) -> (artists: [MusicCredit]?, album: MusicCredit?) {
+        var artists = [MusicCredit]()
+        var album: MusicCredit?
+        for run in nodes.flatMap({ $0["runs"].list }) {
+            let endpoint = run["navigationEndpoint"]["browseEndpoint"]
+            let id = endpoint["browseId"].string
+            let name = run["text"].string.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, !id.isEmpty, id.count <= 256 else { continue }
+            let credit = MusicCredit(key: id, name: name)
+            if id.hasPrefix("UC"), !artists.contains(credit) { artists.append(credit) }
+            if id.hasPrefix("MPRE") || endpoint["browseEndpointContextSupportedConfigs"]["browseEndpointContextMusicConfig"]["pageType"].string == "MUSIC_PAGE_TYPE_ALBUM" {
+                album = credit
+            }
+        }
+        return (artists.isEmpty ? nil : artists, album)
+    }
+
+    static func radio(_ data: Data) throws -> [CatalogItem] {
+        let root = Node(try JSONSerialization.jsonObject(with: data))
+        let next = root["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]
+        let tabs = next["watchNextTabbedResultsRenderer"]["tabs"].list
+        let panel = tabs.first?["tabRenderer"]["content"]["musicQueueRenderer"]["content"]["playlistPanelRenderer"]
+        return (panel?["contents"].list ?? []).compactMap { row in
+            let item = row["playlistPanelVideoRenderer"]
+            let id = item["videoId"].string
+            guard MusicSite.isTrackID(id), !item["title"].text.isEmpty,
+                  item["unplayableText"].text.isEmpty else { return nil }
+            let art = item["thumbnail"]["thumbnails"].list.last?["url"].string ?? ""
+            let links = credits([item["longBylineText"], item["shortBylineText"]])
+            return CatalogItem(key: id, kind: .song, title: item["title"].text,
+                               subtitle: item["shortBylineText"].text, image: MusicSite.cover(art),
+                               duration: item["lengthText"].text, artists: links.artists, album: links.album)
+        }
+    }
+
     static func parse(_ data: Data, for request: CatalogRequest, isNextPage: Bool = false) throws -> CatalogPage {
         let root = Node(try JSONSerialization.jsonObject(with: data))
         guard !root["error"].exists else { throw CatalogError.unavailable }
@@ -155,6 +190,16 @@ enum CatalogParser {
         }
         if isNextPage && page.shelves.isEmpty && (!tabs.isEmpty || !sections.isEmpty || more.exists || hasActions) { return CatalogPage() }
         guard !page.shelves.isEmpty || (isSearch && !sections.isEmpty) else { throw CatalogError.format }
+        if case .collection(let parent) = request, [.album, .artist].contains(parent.kind) {
+            let link = MusicCredit(key: parent.key, name: parent.title)
+            for i in page.shelves.indices {
+                for j in page.shelves[i].items.indices where page.shelves[i].items[j].kind == .song {
+                    if parent.kind == .album { page.shelves[i].items[j].album = link }
+                    else if page.shelves[i].items[j].artists == nil,
+                            page.shelves[i].items[j].subtitle == link.name { page.shelves[i].items[j].artists = [link] }
+                }
+            }
+        }
         return page
     }
 
@@ -209,9 +254,10 @@ enum CatalogParser {
         let fixed = renderer["fixedColumns"].list.first?["musicResponsiveListItemFixedColumnRenderer"]["text"].text
         let time = (fixed ?? parts.last ?? "").trimmingCharacters(in: .whitespaces)
         let duration = time.range(of: #"^\d{1,3}:\d{2}(:\d{2})?$"#, options: .regularExpression) == nil ? "" : time
+        let links = credits([details] + Array(columns.dropFirst(2)))
         return CatalogItem(key: key, kind: .song, title: title, subtitle: byline.isEmpty ? artist : byline,
                            image: image, expandedArtwork: expanded, duration: duration,
                            playlistEntry: ["playlistSetVideoId", "setVideoId"].map { renderer["playlistItemData"][$0].string }
-                               .first { !$0.isEmpty })
+                               .first { !$0.isEmpty }, artists: links.artists, album: links.album)
     }
 }

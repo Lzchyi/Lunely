@@ -157,7 +157,7 @@ struct CatalogView: View {
     @ViewBuilder private var header: some View {
         if case .collection(let item) = route, item.kind != .category {
             HStack(alignment: .center, spacing: 26) {
-                Cover(item: item, radius: 10).frame(width: 176, height: 176)
+                Cover(item: item, radius: 10, grid: true).frame(width: 176, height: 176)
                     .shadow(color: .black.opacity(0.12), radius: 10, y: 6)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(session.renamedPlaylists[item.key] ?? item.title).font(.largeTitle.bold()).lineLimit(2)

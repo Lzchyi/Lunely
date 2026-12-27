@@ -13,14 +13,66 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     let library = LocalLibrary()
     let catalog = CatalogClient()
     let account = PlaybackAccount()
-    private(set) var player: WKWebView
-    private(set) var playback = Playback()
-    private(set) var queue = PlayQueue()
+    private var player: WKWebView
+    private let playbackHost = PlaybackHost()
+    private(set) var playback = Playback() {
+        didSet {
+            playbackDate = Date()
+            updateMediaControls()
+        }
+    }
+    private(set) var playbackDate = Date()
+    private(set) var queue = PlayQueue() {
+        didSet {
+            queueDirty = true
+            if oldValue.entries.last?.id != queue.entries.last?.id { preparation.cancel() }
+            if oldValue.current != queue.current {
+                lyrics.setTrack(queue.current, owner: queueOwner)
+                artwork.update(queue.current?.image) { [weak self] in self?.updateMediaControls() }
+            }
+            updateMediaControls()
+        }
+    }
+    let lyrics = LyricSession()
+    let sleep = SleepTimer()
+    private let preparation = RadioPreparation()
+    var restoreEnabled = UserDefaults.standard.bool(forKey: QueueMemory.preference) {
+        didSet {
+            UserDefaults.standard.set(restoreEnabled, forKey: QueueMemory.preference)
+            if !restoreEnabled { recoverEnabled = false }
+            configureRecovery()
+        }
+    }
+    var recoverEnabled = UserDefaults.standard.bool(forKey: QueueMemory.recovery) {
+        didSet {
+            UserDefaults.standard.set(recoverEnabled, forKey: QueueMemory.recovery)
+            configureRecovery()
+        }
+    }
+    @ObservationIgnored private var checkpoint: Task<Void, Never>?
+    @ObservationIgnored private var queueDirty = true
+    @ObservationIgnored private var savedTime = -1.0
+    let artwork = PlayerArtwork()
+    private let controls = MediaControls()
+    var autoplay = UserDefaults.standard.bool(forKey: "autoplayRadio") {
+        didSet {
+            UserDefaults.standard.set(autoplay, forKey: "autoplayRadio")
+            if !autoplay { cancelRadio() }
+            updateMediaControls()
+        }
+    }
+    var canSkip: Bool { queue.nextIndex(automatic: false) != nil ||
+        (autoplay && queue.current != nil && queue.repeatMode == .off && radioTask == nil) }
+    private var radioTask: Task<Void, Never>? {
+        didSet { updateMediaControls() }
+    }
+    var radioUnavailable = false
     private(set) var isLoading = false
     private(set) var volume = 1.0
     var accountStep: AccountStep?
     var failure: String?
     var nowPlayingRequest = 0
+    var lyricsViewerRequest: LyricsViewerMode?
     var renamedPlaylists: [String: String] = [:]
     var editor: EditorTarget?
     let pages = CatalogCache()
@@ -32,7 +84,26 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     var showQueue = false
     var showLyrics = false
     private var revision = 0
-    private var ready = false
+    private var ready = false {
+        didSet {
+            monitor?.cancel()
+            monitor = nil
+            guard ready else { return }
+            // Auto-advance is independent of the lifetime of the visible window.
+            monitor = Task { [weak self] in
+                while !Task.isCancelled, let self {
+                    self.perform(.snapshot)
+                    do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+                }
+            }
+        }
+    }
+    @ObservationIgnored private var monitor: Task<Void, Never>?
+    @ObservationIgnored private var resumeAt = 0.0
+    @ObservationIgnored private var lastContent = Playback() {
+        didSet { lyrics.duration = lastContent.duration }
+    }
+    private let memory = QueueMemory(defaults: .standard)
     private var waitingForAccount = false
     private var retriedAfterAccount = false
     @ObservationIgnored private var timeout: Task<Void, Never>?
@@ -44,6 +115,7 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         let major = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
         configuration.applicationNameForUserAgent = "Version/\(major >= 26 ? major : 18).0 Safari/605.1.15"
         configuration.mediaTypesRequiringUserActionForPlayback = player ? [] : .all
+        if player { configuration.preferences.inactiveSchedulingPolicy = .throttle }
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.allowsBackForwardNavigationGestures = false
         return view
@@ -54,37 +126,168 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         super.init()
         attachPlayer()
         account.onInvalidate = { [weak self] previous in self?.discardSessionState(previous) }
+        let saved = memory.take()
+        configureRecovery()
         if UserDefaults.standard.bool(forKey: "checkPlaybackAccount") {
-            account.verify()
+            account.verify { [weak self] in self?.restoreQueue(saved) }
+        } else {
+            restoreQueue(saved)
         }
     }
 
+    private var queueOwner: QueueMemory.Owner? {
+        guard accountStep == nil else { return nil }
+        return QueueMemory.Owner(status: account.status, name: account.displayName, photo: account.photo)
+    }
+
+    private func configureRecovery() {
+        checkpoint?.cancel()
+        checkpoint = nil
+        memory.clear()
+        guard recoverEnabled && restoreEnabled else { return }
+        queueDirty = true
+        checkpoint = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                self?.saveChanges()
+            }
+        }
+    }
+
+    private func saveChanges() {
+        guard queueDirty || savedTime != lastContent.elapsed else { return }
+        memory.checkpoint(queue, playback: lastContent, owner: queueOwner)
+        savedTime = lastContent.elapsed
+        queueDirty = false
+    }
+
+    func sleepAfter(minutes: Int) {
+        sleep.schedule(seconds: Double(minutes) * 60) { [weak self] in self?.pauseForSleep() }
+    }
+
+    private func pauseForSleep() {
+        if isLoading {
+            resetPlayer()
+        } else if ready {
+            perform(.pause)
+        }
+    }
+
+    func saveQueueOnQuit() {
+        checkpoint?.cancel()
+        controls.clear()
+        memory.save(queue, playback: lastContent, owner: queueOwner)
+    }
+
+    private func restoreQueue(_ snapshot: QueueMemory.Snapshot?) {
+        guard let snapshot, queue.current == nil, UserDefaults.standard.bool(forKey: QueueMemory.preference),
+              let saved = snapshot.restore(for: queueOwner) else { return }
+        queue = saved.queue
+        playback = saved.playback
+        lastContent = saved.playback
+        resumeAt = playback.elapsed
+    }
+
     private func attachPlayer() {
+        playbackHost.mount(player)
         player.navigationDelegate = self
         player.uiDelegate = self
     }
 
-    func play(_ songs: [CatalogItem], from item: CatalogItem? = nil) {
+    func play(_ songs: [CatalogItem], from item: CatalogItem? = nil, shuffle: Bool = false) {
         guard songs.contains(where: { $0.pin != nil }) else { return }
-        queue.replace(with: songs, startingAt: item)
+        preparation.cancel()
+        sleep.cancelAtEnd()
+        queue.replace(with: songs, startingAt: item, shuffle: shuffle)
+        resumeAt = 0
         loadCurrent()
     }
 
     func select(_ position: Int) {
-        guard queue.songs.indices.contains(position) else { return }
+        guard queue.entries.indices.contains(position) else { return }
+        sleep.cancelAtEnd()
         queue.select(position)
+        resumeAt = 0
         loadCurrent()
     }
 
     func enqueue(_ song: CatalogItem, next: Bool) {
+        cancelRadio()
         queue.enqueue(song, next: next)
     }
 
     func removeUpcoming(_ position: Int) { queue.removeUpcoming(position) }
-    func clearUpcoming() { queue.clearUpcoming() }
+    func clearUpcoming() { cancelRadio(); queue.clearUpcoming() }
+    func toggleShuffle() { queue.toggleShuffle() }
+    func cycleRepeat() { cancelRadio(); queue.repeatMode = queue.repeatMode.next }
+    func moveUpcoming(from offsets: IndexSet, to destination: Int) {
+        queue.moveUpcoming(from: offsets, to: destination)
+    }
+
+    private func updateMediaControls() {
+        controls.update(song: queue.current, playback: playback, canSkip: canSkip, image: artwork.image) { [weak self] command, value in
+            self?.perform(command, value)
+        }
+    }
+
+    private func cancelRadio() {
+        preparation.cancel()
+        radioUnavailable = false
+        guard let radioTask else { return }
+        radioTask.cancel()
+        self.radioTask = nil
+        isLoading = false
+    }
+
+    private func advance(automatic: Bool) {
+        if automatic && sleep.endOfSong {
+            sleep.cancel()
+            resetPlayer()
+            lastContent = Playback()
+            playback = Playback()
+            resumeAt = 0
+            if queue.hasNext { queue.select(queue.index + 1) }
+            return
+        }
+        if let index = queue.nextIndex(automatic: automatic) { select(index); return }
+        guard let seed = queue.current?.key, radioTask == nil else { return }
+        let requestRadio = autoplay && queue.repeatMode == .off
+        guard automatic || requestRadio else { return }
+        let prepared = requestRadio ? preparation.take(for: seed) : nil
+        // Next and natural completion must both retire the old document.
+        // Otherwise an end event can race a pending request for similar songs.
+        resetPlayer()
+        playback.elapsed = playback.duration
+        lastContent = Playback()
+        resumeAt = 0
+        guard requestRadio else { return }
+        failure = nil
+        let ticket = revision
+        isLoading = true
+        radioTask = Task { [weak self, catalog] in
+            let items = try? await withTaskCancellationHandler {
+                if let available = await prepared?.value, !available.isEmpty { return available }
+                try Task.checkCancellation()
+                return try await catalog.radio(seed: seed)
+            } onCancel: {
+                prepared?.cancel()
+            }
+            guard let self, !Task.isCancelled, self.revision == ticket,
+                  self.queue.current?.key == seed, self.autoplay else { return }
+            self.radioTask = nil
+            self.isLoading = false
+            if let items, self.queue.appendRadio(items) {
+                self.select(self.queue.index + 1)
+            } else {
+                self.radioUnavailable = true
+            }
+        }
+    }
 
     func loadCurrent(afterAccount: Bool = false) {
         guard let url = queue.current?.pin?.url else { return }
+        if radioTask != nil { cancelRadio() }
+        radioUnavailable = false
         navigation.current = nil
         commands.invalidate()
         revision += 1
@@ -93,7 +296,9 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         retriedAfterAccount = afterAccount
         ready = false
         player.pauseAllMediaPlayback(completionHandler: nil)
-        playback = Playback()
+        if resumeAt == 0 { lastContent = Playback() }
+        playback = lastContent
+        playback.playing = false
         failure = nil
         isLoading = true
         timeout?.cancel()
@@ -108,6 +313,9 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     private func discardSessionState(_ previous: AccountStatus) {
+        sleep.cancel()
+        memory.clear()
+        preparation.cancel()
         pages.removeAll()
         editor = nil
         renamedPlaylists.removeAll()
@@ -115,6 +323,8 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard !waitingForAccount || previous == .signedIn || account.status == .unavailable else { return }
         resetPlayer()
         playback = Playback()
+        lastContent = Playback()
+        resumeAt = 0
         queue = PlayQueue()
         failure = nil
     }
@@ -132,6 +342,9 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         account.completeSwitch()
         accountStep = nil
         if waitingForAccount, queue.current != nil {
+            // A guest track can survive a sign-in prompt. Re-scope corrections
+            // to the verified profile before retrying that same track.
+            lyrics.setTrack(queue.current, owner: queueOwner)
             loadCurrent(afterAccount: true)
         }
     }
@@ -146,6 +359,7 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     // Release the previous document as well as pausing it. YouTube's page
     // can otherwise start another track after the native queue has ended.
     private func resetPlayer() {
+        cancelRadio()
         navigation.current = nil
         commands.invalidate()
         revision += 1
@@ -177,17 +391,34 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard value.isFinite else { return }
         switch command {
         case .previous:
+            resumeAt = 0
             if ready && (playback.elapsed > 4 || queue.index == 0) { perform(.seek, 0) }
             else if queue.index == 0 { loadCurrent() }
             else { select(queue.index - 1) }
             return
-        case .next: select(queue.index + 1); return
+        case .next: advance(automatic: false); return
         case .volume: volume = max(0, min(value, 1))
-        case .toggle where !ready && !isLoading: loadCurrent(); return
+        case .pause where isLoading:
+            // A pending play() can outlive a pause queued behind it.
+            resetPlayer()
+            return
+        case .toggle, .play:
+            guard !isLoading else { return }
+            if !ready { loadCurrent(); return }
+        case .seek:
+            let seconds = max(0, min(playback.duration, value))
+            if !ready && !isLoading {
+                resumeAt = seconds
+                playback.elapsed = seconds
+                lastContent = playback
+                return
+            }
+            guard ready else { return }
+            resumeAt = 0
+            playback.elapsed = seconds
         default: break
         }
         guard ready else { return }
-        if command == .seek { playback.elapsed = max(0, min(playback.duration, value)) }
         commands.enqueue(command, value: value)
         startNextCommand()
     }
@@ -201,13 +432,6 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    func monitor() async {
-        while !Task.isCancelled {
-            if ready { perform(.snapshot) }
-            do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
-        }
-    }
-
     private func update(_ request: PlaybackOrder.Request) async {
         guard ready, commands.isActive(request), let track = queue.current,
               MusicSite.isPlayer(player.url) else { return }
@@ -217,21 +441,35 @@ final class MusicSession: NSObject, WKNavigationDelegate, WKUIDelegate {
             let raw = try await player.callAsyncJavaScript(
                 PlayerBridge.function,
                 arguments: ["command": command.rawValue, "value": value, "outputVolume": volume,
-                            "expectedID": track.key],
+                            "expectedID": track.key, "resumeAt": resumeAt,
+                            "startRequested": isLoading && command == .snapshot],
                 in: nil, contentWorld: .defaultClient
             )
             guard commands.accepts(request), ready, let fields = raw as? [String: Any] else { return }
-            if (fields["finished"] as? Bool) == true {
-                if queue.hasNext { select(queue.index + 1) }
-                else { resetPlayer(); playback.elapsed = playback.duration }
+            if fields["startFailed"] as? Bool == true {
+                resetPlayer()
+                failure = "Playback couldn’t start. Retry or check your YouTube Music account."
                 return
             }
+            if (fields["finished"] as? Bool) == true {
+                advance(automatic: true)
+                return
+            }
+            if fields["resumed"] as? Bool == true { resumeAt = 0 }
             let data = try JSONSerialization.data(withJSONObject: fields)
             let next = try JSONDecoder().decode(Playback.self, from: data)
-            if next.duration > 0 || next.playing {
+            // Metadata can arrive while the player is still paused. Only a
+            // confirmed start consumes the selection's playback intent.
+            if next.playing {
                 isLoading = false
                 timeout?.cancel()
-                if next.playing { failure = nil }
+                failure = nil
+            }
+            if fields["advertising"] as? Bool != true, resumeAt == 0, next.duration > 0 {
+                lastContent = next
+                if autoplay && !sleep.endOfSong {
+                    preparation.prepare(queue: queue, playback: next) { [catalog] in try await catalog.radio(seed: $0) }
+                }
             }
             if playback != next { playback = next }
         } catch {

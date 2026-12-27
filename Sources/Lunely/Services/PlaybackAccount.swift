@@ -99,7 +99,7 @@ final class PlaybackAccount: NSObject, WKNavigationDelegate {
         return url.path == "/" || url.path.isEmpty
     }
 
-    func verify() {
+    func verify(onVerified: (() -> Void)? = nil) {
         finish(.checking)
         let view = MusicSession.makeView(player: false)
         probe = view
@@ -121,6 +121,7 @@ final class PlaybackAccount: NSObject, WKNavigationDelegate {
                     if result == .signedIn { await self.readProfile(view) }
                     guard self.probe === view, !Task.isCancelled else { return }
                     self.finish(result)
+                    onVerified?()
                     return
                 }
             }

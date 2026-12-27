@@ -1,5 +1,5 @@
 enum PlayerCommand: String {
-    case snapshot, toggle, previous, next, seek, volume
+    case snapshot, toggle, play, pause, previous, next, seek, volume
 }
 
 enum PlayerBridge {
@@ -21,12 +21,41 @@ enum PlayerBridge {
         }, {once: false});
     }
     if (media.lunelyFinished) return {finished: true};
+    const advertising = !!document.querySelector('#movie_player.ad-showing');
+    let resumed = false;
+    if (resumeAt > 0 && !advertising && Number.isFinite(media.duration) &&
+        media.duration > 0 && media.seekable.length) {
+        if (resumeAt < media.duration) media.currentTime = resumeAt;
+        resumed = true;
+    }
     switch (command) {
+        case 'snapshot':
+            // The document can finish before the service attaches its source.
+            // Only the initial load carries a play request. Ordinary polling
+            // must never restart a track the listener has paused.
+            if (typeof startRequested !== 'undefined' && startRequested &&
+                media.paused && !media.ended && (media.currentSrc || media.readyState >= 1)) {
+                if (media.error) return {startFailed: true};
+                try {
+                    await media.play();
+                } catch (error) {
+                    // The site replaced a source during loading. Wait for the next snapshot.
+                    if (error.name === 'AbortError') return null;
+                    return {startFailed: true};
+                }
+            }
+            break;
+        case 'play':
+            if (media.paused) await media.play();
+            break;
+        case 'pause':
+            if (!media.paused) media.pause();
+            break;
         case 'toggle':
             if (media.paused) await media.play(); else media.pause();
             break;
         case 'seek':
-            if (!document.querySelector('#movie_player.ad-showing') &&
+            if (!advertising &&
                 Number.isFinite(media.duration) && media.seekable.length)
                 media.currentTime = Math.max(0, Math.min(value, media.duration));
             break;
@@ -36,6 +65,7 @@ enum PlayerBridge {
             break;
     }
     return {
+        resumed, advertising,
         elapsed: Number.isFinite(media.currentTime) ? media.currentTime : 0,
         duration: Number.isFinite(media.duration) ? media.duration : 0,
         playing: !media.paused && !media.ended

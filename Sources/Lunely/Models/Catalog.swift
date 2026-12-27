@@ -21,6 +21,28 @@ enum ItemKind: String, Codable, CaseIterable, Sendable {
 struct Artwork: Hashable, Codable, Sendable {
     let url: URL
     let pixels: Int
+
+    // Catalog song rows sometimes supply only 60/120 px originals. Only
+    // recognize the square sizing forms used by the Google image hosts.
+    fileprivate static func square(_ url: URL) -> (pixels: Int, prefix: String, suffix: String)? {
+        guard let host = url.host, ["yt3.googleusercontent.com", "lh3.googleusercontent.com", "yt3.ggpht.com"].contains(host),
+              url.query == nil, url.fragment == nil else { return nil }
+        let original = url.absoluteString
+        guard let equals = original.lastIndex(of: "=") else { return nil }
+        let suffix = original[original.index(after: equals)...]
+        let prefix = String(original[...equals])
+        if let match = suffix.wholeMatch(of: /s([0-9]{1,4})/), let size = Int(match.1) {
+            return (size, prefix + "s", "")
+        }
+        guard let match = suffix.wholeMatch(of: /w([0-9]{1,4})-h([0-9]{1,4})((?:-[sp])?(?:-l90-rj)?)/),
+              match.1 == match.2, let size = Int(match.1) else { return nil }
+        return (size, prefix + "w", String(match.3))
+    }
+}
+
+struct MusicCredit: Hashable, Codable, Sendable {
+    let key: String
+    let name: String
 }
 
 struct CatalogItem: Identifiable, Hashable, Codable, Sendable {
@@ -33,6 +55,8 @@ struct CatalogItem: Identifiable, Hashable, Codable, Sendable {
     var duration = ""
     var parameters: String?
     var playlistEntry: String?
+    var artists: [MusicCredit]?
+    var album: MusicCredit?
 
     var id: String {
         "\(kind.rawValue):\(key):\(parameters ?? "")" + (playlistEntry.map { ":\($0)" } ?? "")
@@ -41,6 +65,19 @@ struct CatalogItem: Identifiable, Hashable, Codable, Sendable {
     var pin: Pin? {
         guard kind == .song, MusicSite.isTrackID(key) else { return nil }
         return Pin(id: key, title: title, artist: subtitle)
+    }
+
+    func gridArtworkURL(points: CGFloat, scale: CGFloat) -> URL? {
+        let preview = image.flatMap { MusicSite.cover($0.absoluteString) }
+        guard points.isFinite, scale.isFinite, points > 64, scale > 0, let best = expandedArtwork,
+              let url = MusicSite.cover(best.url.absoluteString) else { return preview }
+        let pixels = min(512, ceil(points * scale))
+        if let preview, let size = Artwork.square(preview), CGFloat(size.pixels) >= pixels { return preview }
+        guard CGFloat(best.pixels) < pixels, let size = Artwork.square(url),
+              best.pixels > 0, size.pixels == best.pixels else { return url }
+        let side = pixels <= 256 ? 256 : pixels <= 384 ? 384 : 512
+        let dimensions = size.prefix.hasSuffix("w") ? "\(side)-h\(side)" : String(side)
+        return MusicSite.cover(size.prefix + dimensions + size.suffix) ?? url
     }
 
     static func saved(_ pin: Pin) -> Self {

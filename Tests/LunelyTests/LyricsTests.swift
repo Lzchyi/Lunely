@@ -18,6 +18,36 @@ import Testing
     #expect(Lyrics.best(records, for: song, duration: 250) == nil)
 }
 
+@Test func missingDurationsDoNotBreakChineseLyricsOrChooseAnUnverifiedEdition() async throws {
+    let song = CatalogItem(key: "abcdefghijk", kind: .song, title: "最長的電影", subtitle: "周杰倫")
+    let fetch: Lyrics.Fetch = { request in
+        switch request.url?.path {
+        case "/api/v2/search":
+            return Data("""
+            [{"id":71,"trackName":"最長的電影","artistName":"周杰倫","duration":null,"instrumental":false,"hasWordSync":true},
+             {"id":72,"trackName":"最長的電影","artistName":"周杰倫","duration":235,"instrumental":false,"hasSyncedLyrics":true},
+             {"id":73,"trackName":"最長的電影","artistName":"周杰倫","instrumental":false,"hasWordSync":true}]
+            """.utf8)
+        case "/api/get/72":
+            return Data(#"{"id":72,"trackName":"最長的電影","artistName":"周杰倫","duration":235,"instrumental":false,"syncedLyrics":"[00:01]測試"}"#.utf8)
+        case "/api/get/71":
+            return Data(#"{"id":71,"trackName":"最長的電影","artistName":"周杰倫","duration":null,"instrumental":false,"syncedLyrics":"[00:02]手動"}"#.utf8)
+        default:
+            Issue.record("Unexpected provider fallback")
+            return nil
+        }
+    }
+    let rows = try await Lyrics.records(song, fetch: fetch)
+    #expect(rows.count == 3)
+    #expect(rows.compactMap(\.duration) == [235])
+    let ranked = Lyrics.ranked(rows, for: song, duration: 235, album: nil)
+    #expect(ranked.compactMap(\.id) == [72])
+    let automatic = try await Lyrics.lookup(song, duration: 235, sources: [.lrclib], fetch: fetch)
+    #expect(automatic?.recordID == 72 && automatic?.lines.first?.time == 1)
+    let manual = try await Lyrics.byID(71, fetch: fetch)
+    #expect(manual?.recordID == 71 && manual?.lines.first?.time == 2)
+}
+
 @Test func timedLinesAcceptRepeatedTimestampsAndIgnoreInvalidMetadata() {
     let lines = LyricLine.parse("[ar:Example]\n[01:04.02][00:02.5]Second\n[00:00]First\n[00:70]Invalid")
     #expect(lines.map(\.text) == ["First", "Second", "Second"])

@@ -35,7 +35,11 @@ actor CatalogClient {
 
     static func request(for route: CatalogRequest, continuation: String? = nil) throws -> URLRequest {
         if case .library = route { throw CatalogError.signedOut }
-        let base = MusicSite.home.appendingPathComponent("youtubei/v1/\(route.endpoint)")
+        return try request(endpoint: route.endpoint, fields: route.fields, continuation: continuation)
+    }
+
+    private static func request(endpoint: String, fields: [String: String], continuation: String?) throws -> URLRequest {
+        let base = MusicSite.home.appendingPathComponent("youtubei/v1/\(endpoint)")
         var request = URLRequest(url: base.appending(queryItems: [.init(name: "prettyPrint", value: "false")]))
         request.httpMethod = "POST"
         request.httpShouldHandleCookies = false
@@ -47,7 +51,7 @@ actor CatalogClient {
         let client = ["clientName": "WEB_REMIX", "clientVersion": "1.20261221.01.00",
                       "hl": "en", "gl": Locale.current.region?.identifier ?? "US"]
         var body: [String: Any] = ["context": ["client": client]]
-        for (name, value) in route.fields { body[name] = value }
+        for (name, value) in fields { body[name] = value }
         if let continuation {
             let cursor = continuation.removingPercentEncoding ?? continuation
             request.url = request.url?.appending(queryItems: [
@@ -59,12 +63,28 @@ actor CatalogClient {
         return request
     }
 
-    func load(_ route: CatalogRequest, continuation: String? = nil) async throws -> CatalogPage {
-        let (data, response) = try await session.data(for: Self.request(for: route, continuation: continuation))
+    static func radioRequest(seed: String) throws -> URLRequest {
+        guard MusicSite.isTrackID(seed) else { throw CatalogError.format }
+        return try request(endpoint: "next", fields: ["videoId": seed, "playlistId": "RDAMVM" + seed],
+                           continuation: nil)
+    }
+
+    func radio(seed: String) async throws -> [CatalogItem] {
+        let data = try await response(for: Self.radioRequest(seed: seed))
+        return try CatalogParser.radio(data)
+    }
+
+    private func response(for request: URLRequest) async throws -> Data {
+        let (data, response) = try await session.data(for: request)
         try Task.checkCancellation()
         let status = (response as? HTTPURLResponse)?.statusCode
         if status == 429 { throw CatalogError.tooManyRequests }
         guard status == 200 else { throw CatalogError.unavailable }
+        return data
+    }
+
+    func load(_ route: CatalogRequest, continuation: String? = nil) async throws -> CatalogPage {
+        let data = try await response(for: Self.request(for: route, continuation: continuation))
         return try CatalogParser.parse(data, for: route, isNextPage: continuation != nil)
     }
 }

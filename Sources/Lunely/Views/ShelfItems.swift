@@ -50,9 +50,12 @@ struct LayoutPicker: View {
 }
 
 struct Cover: View {
+    @Environment(MusicSession.self) private var session
+    @Environment(\.displayScale) private var displayScale
     let item: CatalogItem
     var radius: CGFloat = 7
     var expanded = false
+    var grid = false
 
     var body: some View {
         let shape = item.kind == .artist ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: radius))
@@ -60,7 +63,16 @@ struct Cover: View {
         Rectangle().fill(.quaternary)
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if let large, large != item.image {
+                if grid {
+                    GeometryReader { proxy in
+                        let side = min(proxy.size.width, proxy.size.height)
+                        if let url = item.gridArtworkURL(points: side, scale: displayScale), url != item.image {
+                            GridArtwork(url: url, scale: displayScale, placeholder: placeholder, fallback: standard)
+                                .id(url)
+                                .frame(width: side, height: side)
+                        } else { standard.frame(width: side, height: side) }
+                    }
+                } else if let large, large != item.image {
                     AsyncImage(url: large) { phase in
                         if let image = phase.image { image.resizable().scaledToFill() }
                         else if phase.error != nil { standard }
@@ -74,9 +86,15 @@ struct Cover: View {
     }
 
     private var standard: some View {
-        AsyncImage(url: item.image.flatMap { MusicSite.cover($0.absoluteString) }) { phase in
-            if let image = phase.image { image.resizable().scaledToFill() }
-            else { placeholder }
+        Group {
+            if item.image != nil, session.artwork.url == item.image, let image = session.artwork.image {
+                Image(nsImage: image).resizable().scaledToFill()
+            } else {
+                AsyncImage(url: item.image.flatMap { MusicSite.cover($0.absoluteString) }) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() }
+                    else { placeholder }
+                }
+            }
         }
     }
 
@@ -85,6 +103,35 @@ struct Cover: View {
             LinearGradient(colors: [.indigo.opacity(0.16), .purple.opacity(0.06)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
             Image(systemName: item.kind.icon).font(.title2).foregroundStyle(.secondary)
+        }
+    }
+}
+
+// Larger grid renditions use the same bounded, cookie-free decoder as
+// Now Playing. Keep the original URL as a fallback on missing renditions.
+private struct GridArtwork<Placeholder: View, Fallback: View>: View {
+    let url: URL
+    let scale: CGFloat
+    let placeholder: Placeholder
+    let fallback: Fallback
+    @State private var image: CGImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(decorative: image, scale: scale)
+                    .resizable().interpolation(.high).scaledToFill()
+            } else if failed { fallback }
+            else { placeholder }
+        }
+        .task(id: url) {
+            guard image == nil, !failed else { return }
+            // The catalog also supplies 16:9 images cropped to a square.
+            let result = try? await PlayerArtwork.thumbnail(url, maxPixels: 960)
+            guard !Task.isCancelled else { return }
+            image = result
+            failed = result == nil
         }
     }
 }
@@ -195,7 +242,7 @@ private struct Tile: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Cover(item: item)
+            Cover(item: item, grid: true)
                 .opacity(hovering ? 0.83 : 1)
                 .padding(.bottom, 4)
             Text(item.title).font(.body.weight(.medium)).lineLimit(1)
@@ -269,7 +316,7 @@ struct PlayActions: View {
         HStack {
             Button("Play", systemImage: "play.fill") { session.play(songs) }
                 .buttonStyle(.borderedProminent)
-            Button("Shuffle", systemImage: "shuffle") { session.play(songs.shuffled()) }
+            Button("Shuffle", systemImage: "shuffle") { session.play(songs, shuffle: true) }
         }.controlSize(.large)
     }
 }

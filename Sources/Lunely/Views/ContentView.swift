@@ -6,6 +6,7 @@ private enum Destination: Hashable {
 
 struct ContentView: View {
     @Environment(MusicSession.self) private var session
+    @AppStorage("appearance") private var appearance = Appearance.system
     @State private var selection: Destination? = .home
     @State private var path: [CatalogItem] = []
     @State private var text = ""
@@ -18,7 +19,9 @@ struct ContentView: View {
     var body: some View {
         @Bindable var session = session
         NavigationSplitView(columnVisibility: $columns) {
-            sidebar.navigationSplitViewColumnWidth(min: 186, ideal: 212, max: 280)
+            sidebar
+                .background(appearance.background)
+                .navigationSplitViewColumnWidth(min: 186, ideal: 212, max: 280)
         } detail: {
             NavigationStack(path: $path) {
                 playerPage(fullPlayer: selection == .listening) {
@@ -33,7 +36,7 @@ struct ContentView: View {
                     case .explore: CatalogView(route: .explore, title: "Explore")
                     case .search: CatalogView(route: .search(query, nil), title: query).id(query)
                     case .listening:
-                        ListeningView { select(.home) }
+                        ListeningView(search: submitSearch) { select(.home) }
                     case .library(let kind):
                         LibraryView(kind: kind) { select(.explore) }.id(kind)
                     }
@@ -55,17 +58,11 @@ struct ContentView: View {
                 if session.showLyrics && session.showQueue { Divider() }
                 if session.showQueue { QueueView().frame(maxHeight: .infinity) }
             }
+            .background(appearance.background)
             .inspectorColumnWidth(min: 245, ideal: 310, max: 420)
         }
-        .background {
-            // Keep the playback surface mounted but never display its page.
-            WebSurface(view: session.player)
-                .id(ObjectIdentifier(session.player))
-                .frame(width: 960, height: 640).opacity(0)
-                .allowsHitTesting(false).accessibilityHidden(true)
-        }
+        .scrollContentBackground(appearance == .black ? .hidden : .automatic)
         .onChange(of: session.nowPlayingRequest) { select(.listening) }
-        .task { await session.monitor() }
         .onChange(of: session.account.generation) {
             path = []
             query = ""
@@ -98,7 +95,14 @@ struct ContentView: View {
         @Bindable var session = session
         return VStack(spacing: 0) {
             content().frame(maxWidth: .infinity, maxHeight: .infinity)
-            if let message = session.failure {
+            if session.radioUnavailable {
+                HStack {
+                    Text("No similar songs available.").font(.callout)
+                    Spacer()
+                    Button("Retry") { session.perform(.next) }
+                    Button("Dismiss", systemImage: "xmark") { session.radioUnavailable = false }.labelStyle(.iconOnly)
+                }.padding(12).background(.bar)
+            } else if let message = session.failure {
                 HStack {
                     Text(message).font(.callout)
                     Spacer()
@@ -112,6 +116,9 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: 340)
+        .background(appearance.background)
+        .toolbarBackground(appearance.background, for: .windowToolbar)
+        .toolbarBackgroundVisibility(appearance == .black ? .visible : .automatic, for: .windowToolbar)
         .navigationTitle("")
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -127,6 +134,14 @@ struct ContentView: View {
         }
     }
 
+    private func submitSearch(_ raw: String) {
+        let term = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return }
+        text = term
+        query = term
+        select(.search)
+    }
+
     private func select(_ destination: Destination) {
         path = []
         selection = destination
@@ -137,12 +152,10 @@ struct ContentView: View {
         VStack(spacing: 0) {
             TextField("Search music", text: $text)
                 .textFieldStyle(.roundedBorder).focused($searching)
-                .onSubmit {
-                    let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !term.isEmpty else { return }
-                    query = term
-                    select(.search)
-                }.padding(12)
+                .onSubmit { submitSearch(text) }.padding(12)
+            if searching && !text.isEmpty {
+                SearchSuggestions(text: text, submit: submitSearch).id(session.account.generation)
+            }
             List(selection: $selection) {
                 Section {
                     Label("Home", systemImage: "house").tag(Destination.home)
@@ -179,6 +192,7 @@ struct ContentView: View {
                     Button("Check Sign-In") { session.checkAccount() }
                         .disabled(session.account.status == .checking)
                     Divider()
+                    SettingsLink()
                     if !session.account.displayName.isEmpty { Text(session.account.displayName) }
                     Button("Clear Website Data…", role: .destructive) { confirmingClear = true }
                 } label: {

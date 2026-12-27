@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ListeningView: View {
     @Environment(MusicSession.self) private var session
+    let search: (String) -> Void
     let browse: () -> Void
 
     var body: some View {
@@ -18,11 +19,12 @@ struct ListeningView: View {
                             .frame(width: side, height: side)
                             .shadow(color: .black.opacity(0.20), radius: 20, y: 10)
                             .padding(.bottom, 12)
-                        TrackLabel(song: song, compact: false)
+                        TrackLabel(song: song, compact: false, search: search)
                         Timeline()
                         HStack(spacing: 30) {
                             SongButton(song: song)
                             Transport(compact: false)
+                            LyricsViewerButton()
                             Button("Up Next", systemImage: "list.bullet") { session.showQueue.toggle() }
                                 .help("Up Next")
                         }
@@ -47,6 +49,7 @@ struct ListeningView: View {
 
 struct CompactPlayer: View {
     @Environment(MusicSession.self) private var session
+    @AppStorage("appearance") private var appearance = Appearance.system
     let expand: () -> Void
     @State private var width: CGFloat = 0
 
@@ -75,7 +78,8 @@ struct CompactPlayer: View {
                 }
                 .padding(.horizontal, 20).padding(.vertical, 12)
             }
-            .buttonStyle(.plain).labelStyle(.iconOnly).background(.bar)
+            .buttonStyle(.plain).labelStyle(.iconOnly)
+            .background(appearance.background).background(.bar)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         }
     }
@@ -84,20 +88,38 @@ struct CompactPlayer: View {
 private struct TrackLabel: View {
     let song: CatalogItem
     let compact: Bool
+    var search: ((String) -> Void)?
     var body: some View {
         VStack(alignment: compact ? .leading : .center, spacing: 4) {
             Text(song.title).font(compact ? .headline : .title2.bold())
-            Text(song.subtitle).font(compact ? .caption : .title3).foregroundStyle(.secondary)
+            if compact {
+                Text(song.subtitle).font(.caption).foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 5) {
+                    if let artists = song.artists, !artists.isEmpty {
+                        ForEach(artists, id: \.self) { artist in
+                            NavigationLink(artist.name, value: CatalogItem(key: artist.key, kind: .artist, title: artist.name))
+                        }
+                    } else if !song.subtitle.isEmpty {
+                        Button(song.subtitle) { search?(song.subtitle) }
+                    }
+                    if let album = song.album {
+                        Text("·").foregroundStyle(.secondary)
+                        NavigationLink(album.name, value: CatalogItem(key: album.key, kind: .album, title: album.name))
+                    }
+                }.font(.title3).foregroundStyle(.tint)
+            }
         }.lineLimit(1).help(song.title)
     }
 }
 
-private struct Transport: View {
+struct Transport: View {
     @Environment(MusicSession.self) private var session
     let compact: Bool
     var body: some View {
         HStack(spacing: compact ? 18 : 28) {
             Button("Previous", systemImage: "backward.fill") { session.perform(.previous) }
+                .disabled(session.queue.current == nil)
             Group {
                 if session.isLoading {
                     ProgressView().controlSize(.small)
@@ -106,10 +128,11 @@ private struct Transport: View {
                            systemImage: session.playback.playing ? "pause.fill" : "play.fill") {
                         session.perform(.toggle)
                     }.font(.system(size: compact ? 21 : 32))
+                        .disabled(session.queue.current == nil)
                 }
             }.frame(width: compact ? 30 : 44, height: compact ? 24 : 40)
             Button("Next", systemImage: "forward.fill") { session.perform(.next) }
-                .disabled(!session.queue.hasNext)
+                .disabled(!session.canSkip)
         }.font(.system(size: compact ? 15 : 21))
     }
 }

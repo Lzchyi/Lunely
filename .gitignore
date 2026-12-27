@@ -1,6 +1,7 @@
 .build/
 .swiftpm/
 dist/
+Sources/Lunely.zip
 .DS_Store
 xcuserdata/
 DerivedData/
